@@ -410,6 +410,9 @@ Good to know:
   the findings land on an asset shared by every such scan, `sarif_scan`; set `ACCUKNOX_REPO_URL` and
   `ACCUKNOX_BRANCH`.
 - For Gitleaks the CLI sets the report format and path itself. `--exit-code` still sets the exit code for leaks.
+- **Checkouts owned by another user** (common in CI container jobs): git refuses to read them. For Gitleaks, the
+  CLI trusts the folder being scanned for that scan only and logs that it did. It changes no git settings, and it
+  never trusts a folder above the one being scanned.
 
 ### SCA Scan
 

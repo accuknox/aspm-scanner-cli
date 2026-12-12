@@ -8,6 +8,7 @@ from aspm_cli.utils import config, docker_pull
 from aspm_cli.utils.subprocess_utils import utf8_text
 from aspm_cli.utils.docker_runtime import build_docker_run_prefix
 from aspm_cli.utils.git_info import GitInfo
+from aspm_cli.utils.git_trust import UntrustedRepoError, trust_env
 from aspm_cli.utils.incremental import scope_gitleaks, scope_trufflehog
 from aspm_cli.utils.logger import Logger
 from aspm_cli.utils.secret_prepare import prepare_secret_sarif, secret_asset_identity, write_report
@@ -24,6 +25,30 @@ GITLEAKS_MANAGED_OPTIONS = {"--report-format", "-f", "--report-path", "-r", "--r
 
 class SecretScanError(RuntimeError):
     """The scanner did not complete, so no secrets found does not mean there are none."""
+
+
+# Gitleaks options that take no value, so the word after them is not theirs.
+GITLEAKS_SWITCHES = {
+    "-h", "--help", "-v", "--verbose", "--no-banner", "--no-color", "--redact", "--ignore-gitleaks-allow",
+    "--staged", "--pre-commit", "--follow-symlinks", "--no-git",
+}
+
+
+def gitleaks_source(args):
+    """The folder Gitleaks reads: --source/-s, or the path given to its git command; '.' by default."""
+    paths, rest, i = [], args[1:], 0
+    while i < len(rest):
+        arg = rest[i]
+        if arg in ("--source", "-s"):
+            return rest[i + 1] if i + 1 < len(rest) else "."
+        if arg.startswith(("--source=", "-s=")):
+            return arg.split("=", 1)[1]
+        if arg.startswith("-"):
+            i += 1 if "=" in arg or arg in GITLEAKS_SWITCHES else 2
+            continue
+        paths.append(arg)
+        i += 1
+    return paths[0] if args[:1] == ["git"] and paths else "."
 
 
 def drop_options(args, names):
@@ -108,15 +133,17 @@ class SecretScanner:
     def _run_gitleaks(self):
         args, leaks_code = self._build_gitleaks_args()
         no_git = "--no-git" in args or args[0] == "dir"
+        env = None
         if not no_git:
-            self._warn_if_shallow()
+            env = self._gitleaks_git_env(args)
+            self._warn_if_shallow(env)
         # A report left by an earlier scan must never pass for this one's. Emptied rather than
         # removed: a container may only be allowed to write to the existing file.
         if os.path.exists(self.result_file):
             write_report(self.result_file, "")
 
         cmd = self._build_scan_command(args, tool_name="gitleaks", entrypoint_gitleaks=True)
-        result = self._execute(cmd, "Gitleaks")
+        result = self._execute(cmd, "Gitleaks", env)
         if result is None:  # --help
             return config.PASS_RETURN_CODE, None
 
@@ -140,10 +167,10 @@ class SecretScanner:
             return leaks_code, self.result_file
         return abs(result.returncode), self.result_file  # negative when the scanner was killed
 
-    def _execute(self, cmd, brand: str):
+    def _execute(self, cmd, brand: str, env=None):
         """Run the scanner; None for --help."""
         Logger.get_logger().debug(f"Running command: {' '.join(cmd)}")
-        result = subprocess.run(cmd, capture_output=True, **utf8_text())
+        result = subprocess.run(cmd, capture_output=True, env=env, **utf8_text())
         stdout = (result.stdout or "").replace(brand, "[scanner]")
 
         if "--help" in (self.command or ""):
@@ -198,8 +225,28 @@ class SecretScanner:
             return False
         return True
 
-    def _warn_if_shallow(self):
-        if self.changed_files is None and GitInfo._run_git_command(["rev-parse", "--is-shallow-repository"]) == "true":
+    def _gitleaks_git_env(self, args):
+        """Environment that lets native Gitleaks read a checkout another user owns; None when not needed.
+
+        The scanner images already trust any folder, so container mode needs none.
+        """
+        if self.container_mode or {"--help", "-h"} & set(args) or args[0] not in ("detect", "protect", "git"):
+            return None
+        try:
+            env, trusted = trust_env(gitleaks_source(args))
+        except UntrustedRepoError as e:
+            raise SecretScanError(str(e)) from e
+        if trusted:
+            Logger.get_logger().info(
+                f"Git does not trust {trusted} because another user owns it (usual in CI container jobs). "
+                "Trusting it for this scan only; no git settings are changed."
+            )
+        return env
+
+    def _warn_if_shallow(self, env=None):
+        if self.changed_files is not None:
+            return
+        if GitInfo._run_git_command(["rev-parse", "--is-shallow-repository"], env) == "true":
             Logger.get_logger().warning(
                 "This is a shallow checkout: secrets that were committed and later deleted are not found, and "
                 "findings may be reported again for every new commit. Fetch the full history "

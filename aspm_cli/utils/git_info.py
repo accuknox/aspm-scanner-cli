@@ -13,10 +13,11 @@ class GitInfo:
     Handles potential errors gracefully and logs them.
     """
     @staticmethod
-    def _run_git_command(command_parts: list[str]) -> str | None:
+    def _run_git_command(command_parts: list[str], env: dict | None = None) -> str | None:
         try:
             result = subprocess.run(
                 ['git'] + command_parts,
+                env=env,
                 capture_output=True,
                 check=True,
                 timeout=5,
