@@ -13,8 +13,12 @@ import os
 import re
 from urllib.parse import urlsplit
 
+from aspm_cli.utils.logger import Logger
+
 _SCP_LIKE = re.compile(r"^(?:[\w.-]+@)?([\w.-]+):(?!//)(.+)$")
 _AT_COMMIT = re.compile(r" at commit [0-9a-f]{7,64}(?=\.?$)")
+# Reports this CLI writes into the folder it runs in, which --keep-results leaves there.
+_REPORT_NAMES = {"results.json", "results.jsonl", "results_json.json"}
 
 
 def normalize_repo_url(url: str | None) -> str:
@@ -60,6 +64,32 @@ def _repo_relative(uri: str, repo_root: str, cwd: str, from_cwd: bool) -> str:
     return os.path.relpath(path, root).replace(os.sep, "/")
 
 
+def is_kept_report(path: str) -> bool:
+    """Whether ``path`` is a report this CLI wrote: Gitleaks, TruffleHog, SAST (Opengrep) or IaC (Checkov).
+
+    Both its name and its layout must match, so a file of the user's own that happens to share the
+    name is still scanned.
+    """
+    if os.path.basename(path) not in _REPORT_NAMES:
+        return False
+    try:
+        with open(path, encoding="utf-8") as handle:
+            if path.endswith(".jsonl"):  # TruffleHog: one finding per line
+                first = json.loads(next((line for line in handle if line.strip()), "null"))
+                return isinstance(first, dict) and "SourceMetadata" in first and "DetectorName" in first
+            report = json.load(handle)
+    except (OSError, ValueError):
+        return False
+    if isinstance(report, list):  # Checkov: one entry per framework, then the CLI's own details
+        return any(isinstance(entry, dict) and "check_type" in entry for entry in report)
+    if not isinstance(report, dict):
+        return False
+    runs, results = report.get("runs"), report.get("results")
+    if isinstance(runs, list):  # SARIF, as Gitleaks writes it
+        return any((((run or {}).get("tool") or {}).get("driver") or {}).get("name") == "gitleaks" for run in runs)
+    return isinstance(results, list) and any(isinstance(r, dict) and "check_id" in r for r in results)
+
+
 def write_report(path: str, text: str) -> None:
     """Overwrite a report, even one a root container left behind: the folder is still ours."""
     try:
@@ -78,7 +108,7 @@ def prepare_secret_sarif(result_file: str, identity: str, repo_root: str | None 
     if not isinstance(report, dict) or not isinstance(report.get("runs"), list):
         raise ValueError("the scanner's report is not SARIF")
 
-    count = 0
+    count, cwd, kept_reports, skipped = 0, os.getcwd(), {}, {}
     for run in report["runs"]:
         if identity and not any(
             ((invocation or {}).get("workingDirectory") or {}).get("uri") for invocation in run.get("invocations") or []
@@ -88,6 +118,20 @@ def prepare_secret_sarif(result_file: str, identity: str, repo_root: str | None 
                 {"executionSuccessful": True, **invocation, "workingDirectory": {"uri": identity}},
                 *(run.get("invocations") or [])[1:],
             ]
+        if no_git and run.get("results"):
+            # A report kept by an earlier scan is not code: it holds copies of secrets found before,
+            # and Gitleaks matches its rule descriptions and commit hashes too.
+            results = []
+            for result in run["results"]:
+                uri = _first_uri(result)
+                path = uri and (uri if os.path.isabs(uri) else os.path.join(cwd, uri))
+                if path and path not in kept_reports:
+                    kept_reports[path] = is_kept_report(path)
+                if path and kept_reports[path]:
+                    skipped[uri] = skipped.get(uri, 0) + 1
+                else:
+                    results.append(result)
+            run["results"] = results
         for result in run.get("results") or []:
             count += 1
             message = result.get("message") or {}
@@ -103,5 +147,19 @@ def prepare_secret_sarif(result_file: str, identity: str, repo_root: str | None 
             if text:
                 message["text"] = text
 
+    if skipped:
+        Logger.get_logger().warning(
+            "Skipped what was found in reports kept by earlier scans (--keep-results), which are not part of the code: "
+            + ", ".join(f"{uri} ({n})" for uri, n in skipped.items())
+            + ". They hold secrets in plain text: delete them when done."
+        )
     write_report(result_file, json.dumps(report))
     return count
+
+
+def _first_uri(result: dict) -> str | None:
+    for location in result.get("locations") or []:
+        uri = (((location or {}).get("physicalLocation") or {}).get("artifactLocation") or {}).get("uri")
+        if uri:
+            return uri
+    return None

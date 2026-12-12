@@ -164,7 +164,8 @@ class SecretScanner:
         # A clean report is uploaded too: it is what tells the platform that earlier findings are gone.
         Logger.get_logger().info(f"Secrets found: {found}" if found else "No secrets found.")
         if result.returncode == GITLEAKS_FOUND:
-            return leaks_code, self.result_file
+            # Leaks only in reports kept by earlier scans are no leaks.
+            return (leaks_code if found else config.PASS_RETURN_CODE), self.result_file
         return abs(result.returncode), self.result_file  # negative when the scanner was killed
 
     def _execute(self, cmd, brand: str, env=None):
