@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import shutil
 import subprocess
+from pathlib import Path
+
 from aspm_cli.utils.logger import Logger
 from aspm_cli.utils.subprocess_utils import utf8_text
 
@@ -32,6 +35,16 @@ class GitInfo:
         except Exception as e:
             Logger.get_logger().debug(f"An unexpected error occurred while running git command: {e}")
             return None
+
+    @staticmethod
+    def get_root() -> str | None:
+        """Top folder of the checkout; None outside one, or when git is not installed."""
+        root = GitInfo._run_git_command(['rev-parse', '--show-toplevel'])
+        if root or not shutil.which('git'):
+            return root
+        # git refuses to answer in a checkout owned by another user, as CI container jobs often have.
+        folder = Path.cwd()
+        return next((str(path) for path in (folder, *folder.parents) if (path / '.git').exists()), None)
 
     @staticmethod
     def get_repo_url() -> str | None:

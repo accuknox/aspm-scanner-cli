@@ -66,7 +66,7 @@ def default_secret_command(args) -> str:
         return args.secret_command
     if args.secret_engine == "gitleaks":
         return GITLEAKS_DEFAULT_COMMAND
-    if GitInfo._run_git_command(["rev-parse", "--is-inside-work-tree"]) == "true":
+    if GitInfo.get_root():
         return "git file://."
     Logger.get_logger().info("Not a git checkout: the secret scan uses TruffleHog filesystem mode.")
     return "filesystem ."

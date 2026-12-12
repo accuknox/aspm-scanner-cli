@@ -380,11 +380,12 @@ Flags used after `secret`:
 
 - `--container-mode`
 - `--engine` — `trufflehog` (default) or `gitleaks`
+- `--repo-url`, `--repo-branch` — name the Gitleaks asset (default: detected from the CI or git checkout)
 
 TruffleHog example:
 
 ```bash
-accuknox-aspm-scanner scan --skip-upload --keep-results secret --command "filesystem ." --container-mode
+accuknox-aspm-scanner scan --skip-upload --keep-results secret --command "git file://."
 ```
 
 Gitleaks example (SARIF output; upload uses `data_type=DS` → `DroopescanParser`; findings appear as **droopescan**, not in TruffleHog secret-scan filters):
@@ -392,9 +393,23 @@ Gitleaks example (SARIF output; upload uses `data_type=DS` → `DroopescanParser
 ```bash
 accuknox-aspm-scanner scan --skip-upload --keep-results secret \
   --engine gitleaks \
-  --command "detect --source . --report-format sarif --report-path results.json --no-banner" \
+  --command "detect --source . --no-banner" \
   --container-mode
 ```
+
+Good to know:
+
+- **Fetch the full history** (GitHub `fetch-depth: 0`, Azure DevOps `fetchDepth: 0`, GitLab `GIT_DEPTH: 0`).
+  In a shallow checkout, secrets that were committed and later deleted are not found, and the same secret can be
+  reported again for every new commit.
+- **A secret scan that fails uploads nothing and is reported as an error**, never as "no secrets found". Like
+  findings, it fails the build unless `--softfail` is set.
+- **Run TruffleHog `git file://.` from the root of the repository.** From a subfolder it reads nothing, and the CLI
+  warns.
+- **Gitleaks findings appear under `<repo-url>:<branch>`.** If the repository cannot be detected, the CLI warns and
+  the findings land on an asset shared by every such scan, `sarif_scan`; set `ACCUKNOX_REPO_URL` and
+  `ACCUKNOX_BRANCH`.
+- For Gitleaks the CLI sets the report format and path itself. `--exit-code` still sets the exit code for leaks.
 
 ### SCA Scan
 
