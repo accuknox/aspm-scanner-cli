@@ -76,6 +76,7 @@ _C_STD_LOWER = frozenset(h.lower() for h in _C_STD) | frozenset(
     """emscripten.h jni.h dos.h intrin.h memory.h crtdbg.h wasm_simd128.h malloc.h stdalign.h cpuid.h
     x86intrin.h arm_acle.h android_native_app_glue.h pthread_np.h kernel.h os.h""".split()
 )
+_DATA_INCLUDE_SUFFIXES = (".xpm", ".inc", ".def", ".cpp", ".c", ".cc", ".txt", ".bmp", ".png", ".svg")  # textual includes of data/code
 _INCLUDE_RE = re.compile(r'^\s*#\s*(?:include|include_next|import)\s*([<"])([^>"\n]+)[>"]', re.MULTILINE)
 _BLOCK_COMMENT_RE = re.compile(r"/\*.*?\*/", re.DOTALL)
 _LINE_COMMENT_RE = re.compile(r"//[^\n]*")
@@ -91,6 +92,80 @@ _CONFIGURE_NOISE = frozenset({  # configure checks for the platform / libc, not 
 _VERSION_RE = re.compile(r"\d+(?:\.\d+)+[a-z]?")
 _SEMVER_TAG_RE = re.compile(r"^(?:[A-Za-z][A-Za-z_-]*[-_]?)?v?(\d+(?:[._]\d+)+[a-z]?)$")
 _SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+
+
+# CMake find_package() / pkg-config names that are build tools, language runtimes or the platform's own
+# facilities, not libraries the product ships against.
+_BUILD_TOOL_PACKAGES = frozenset(
+    normalize_dep_name(n) for n in """Threads PkgConfig pkg-config Git Doxygen Python Python2 Python3 PythonInterp PythonLibs Perl
+    PerlLibs Java JNI CUDA CUDAToolkit OpenMP MPI OpenGL GLUT GLU Sphinx Bison Flex SWIG Ruby CMake Ninja ccache
+    Gettext MFC Intl ICONV Iconv LTO Valgrind Coverage Libdl Math Filesystem Backtrace Autotools Autoconf Automake
+    Libtool Make Hg Subversion Wget flake8 pylint pytest black mypy clang-tidy clang-format cppcheck PythonExtensions NumPy Cython""".split()
+)
+_PKGCONFIG_KEYWORDS = frozenset(
+    {"REQUIRED", "QUIET", "IMPORTED_TARGET", "GLOBAL", "NO_CMAKE_PATH", "NO_CMAKE_ENVIRONMENT_PATH", "NO_CMAKE_SYSTEM_PATH"}
+)
+_PKGCONFIG_OPS = frozenset({">=", "<=", "=", ">", "<", "!="})
+
+
+def _pkgconfig_modules(text: str) -> List[Tuple[str, Optional[str], Optional[str]]]:
+    """'gtk+-2.0 >= 2.6.0 pangoft2>=1.38 fontconfig' -> [(name, op, version), ...]. Skips shell/CMake variables."""
+    tokens = re.findall(r">=|<=|!=|[<>=]|[^\s<>=,]+", text.replace("[", " ").replace("]", " ").replace('"', " "))
+    out: List[Tuple[str, Optional[str], Optional[str]]] = []
+    i = 0
+    while i < len(tokens):
+        tok = tokens[i]
+        i += 1
+        if tok in _PKGCONFIG_OPS or tok.upper() in _PKGCONFIG_KEYWORDS:
+            continue
+        if "$" in tok or "(" in tok or ")" in tok or not re.match(r"^[A-Za-z][A-Za-z0-9_.+-]*$", tok):
+            # an unresolvable name ($webkitgtk, gstreamer-$VER): drop it together with its version constraint
+            if i + 1 < len(tokens) and tokens[i] in _PKGCONFIG_OPS and re.match(r"^\d", tokens[i + 1]):
+                i += 2
+            continue
+        op = ver = None
+        if i + 1 < len(tokens) and tokens[i] in _PKGCONFIG_OPS and re.match(r"^\d", tokens[i + 1]):
+            op, ver = tokens[i], tokens[i + 1]
+            i += 2
+        out.append((tok, op, ver))
+    return out
+
+
+def _clean_library_name(name: str) -> str:
+    """libsecret-1 -> libsecret, gspell-1 -> gspell; a trailing API version is not part of the library name."""
+    return re.sub(r"(?:[-_]\d+(?:\.\d+)*)$", "", name.strip()).rstrip("+-_").lower()
+
+
+def _balanced(text: str, open_index: int) -> str:
+    """Text inside the parenthesis that opens at ``open_index`` (nested parens and [quotes] included)."""
+    depth = 0
+    for i in range(open_index, min(len(text), open_index + 4000)):
+        if text[i] == "(":
+            depth += 1
+        elif text[i] == ")":
+            depth -= 1
+            if depth == 0:
+                return text[open_index + 1:i]
+    return text[open_index + 1:open_index + 4000]
+
+
+def _split_top_level(body: str) -> List[str]:
+    """Split on commas that are not inside (), [] — autoconf macro arguments."""
+    parts: List[str] = []
+    depth = 0
+    cur: List[str] = []
+    for ch in body:
+        if ch in "([":
+            depth += 1
+        elif ch in ")]":
+            depth -= 1
+        if ch == "," and depth == 0:
+            parts.append("".join(cur))
+            cur = []
+        else:
+            cur.append(ch)
+    parts.append("".join(cur))
+    return [p.strip() for p in parts]
 
 
 @lru_cache(maxsize=1)
@@ -130,10 +205,20 @@ def _alias_index() -> Dict[str, str]:
 
 
 def known_package(name: str) -> Optional[str]:
-    return _alias_index().get(normalize_dep_name(name))
+    key = normalize_dep_name(name)
+    found = _alias_index().get(key)
+    if found is None and re.match(r"^qt[56]\w*$", key):  # Qt5Widgets, Qt6Network, qt5-qtbase ...
+        return "qt"
+    return found
+
+
+_QT_MODULE_RE = re.compile(r"^Qt[A-Z0-9]\w*/")  # QtWidgets/QApplication, QtCore/qglobal.h
+_QT_CLASS_RE = re.compile(r"^Q(?:t)?[A-Z][A-Za-z0-9]+$")  # #include <QApplication> (extension-less Qt class header)
 
 
 def package_for_header(include_path: str) -> Optional[str]:
+    if _QT_MODULE_RE.match(include_path) or _QT_CLASS_RE.match(include_path):
+        return "qt"
     exact, prefixes = _header_index()
     key = include_path.lower()
     if key in exact:
@@ -144,14 +229,158 @@ def package_for_header(include_path: str) -> Optional[str]:
     return None
 
 
+# Platform SDK headers: part of the operating system's development kit, not a dependency of the product.
+_APPLE_SDK_PREFIXES = (
+    "corefoundation/", "coregraphics/", "coretext/", "coreservices/", "applicationservices/", "appkit/",
+    "foundation/", "cocoa/", "carbon/", "iokit/", "security/", "quicktime/", "uikit/", "opengles/", "glkit/",
+    "avkit/", "quartzcore/", "libkern/", "kernel/", "systemconfiguration/", "coremedia/", "corevideo/",
+    "videotoolbox/", "metal/", "metalkit/", "cygwin/", "wrl/",
+)
+_APPLE_SDK_HEADERS = frozenset(
+    """targetconditionals.h availability.h availabilitymacros.h crt_externs.h codefragments.h qtml.h xtonx.h
+    cxxabi.h features.h sgtty.h termio.h stat.h types.h in.h socket.h values.h xlocale.h sysent.h
+    ac_nonexistent.h _mingw.h w32api.h gl.h""".split()
+)
+_WINDOWS_SDK_RE = re.compile(
+    r"^(?:win[a-z0-9_]*|ole[a-z0-9_]*|atl[a-z0-9_]*|afx[a-z0-9_]*|d2d1[a-z0-9_]*|d3d[a-z0-9_]*|dxgi[a-z0-9_]*|"
+    r"dwm[a-z0-9_]*|dwrite|mfapi|mfidl|mfobjects|mfreadwrite|shlwapi|shellapi|shlobj|shlobj_core|shldisp|shlguid|"
+    r"shobjidl|shtypes|knownfolders|propsys|propvarutil|commctrl|commdlg|mmsystem|mmreg|mmeapi|initguid|"
+    r"imagehlp|gdiplus|richedit|richole|tlhelp32|ras|raserror|ddeml|regstr|functiondiscoverykeys|wtypes|unknwn|"
+    r"rpc[a-z0-9_]*|uxtheme|vssym32|tmschema|uiautomation[a-z0-9_]*|roapi|objbase|objidl|oaidl|ocidl|"
+    r"exdisp|exdispid|mshtml|docobj|servprov|prsht|lm|lmcons|tom|eh|mswsock|iphlpapi|setupapi|cfgmgr32|devguid|"
+    r"dbt|psapi|pdh|sddl|aclapi|comdef|wbemidl|urlmon|wintrust|wincrypt|versionhelpers|powrprof|strsafe|"
+    r"audioclient|audiopolicy|endpointvolume|devicetopology|bcrypt|ncrypt|wlanapi|ntsecapi|sspi|userenv|taskschd|"
+    r"shfolder|sherrors|cderr)\.h$"
+)
+
+
 def is_system_header(include_path: str) -> bool:
     key = include_path.lower()
     base = key.rsplit("/", 1)[-1]
+    if _QT_CLASS_RE.match(include_path):
+        return False  # <QApplication> is Qt, not the C++ standard library
     if "/" not in key and "." not in base:
         return True  # extension-less => C++ standard library (<vector>, <string>, ...)
-    if "/" not in key and key in _C_STD_LOWER:
+    if "/" not in key and (key in _C_STD_LOWER or key in _APPLE_SDK_HEADERS or _WINDOWS_SDK_RE.match(key)):
         return True
-    return key.startswith(_SYSTEM_PREFIXES)
+    # Apple's WebKit/ and JavaScriptCore/ frameworks differ from WebKitGTK's webkit/webkit.h only by case.
+    if include_path.startswith(("WebKit/", "JavaScriptCore/")):
+        return True
+    return key.startswith(_SYSTEM_PREFIXES) or key.startswith(_APPLE_SDK_PREFIXES)
+
+
+def is_system_package(name: str) -> bool:
+    """True for an operating-system / desktop library (X11, GTK, glib ...) whose name a repository directory
+    may share without being that library."""
+    pkg = known_package(name)
+    return bool(pkg and _load_header_map()[pkg].get("system"))
+
+
+# ---- platform / toolchain components ------------------------------------------------------------------
+# The standard library, libc, the OS SDKs and the build tools are things the product depends on too. They are
+# reported as one versionless component per family (not one per header) and marked with accuknox:category so a
+# consumer can filter them. ACCUKNOX_INFER_PLATFORM=off drops them.
+PLATFORM_FAMILIES: Dict[str, Tuple[str, str]] = {
+    "cpp-standard-library": ("language-runtime", "C++ standard library (libstdc++, libc++ or the MSVC STL, depending on the toolchain)"),
+    "c-standard-library": ("language-runtime", "ISO C standard library headers"),
+    "posix-libc": ("platform-sdk", "POSIX / C library services (glibc, musl, BSD libc, libSystem): sockets, threads, dlopen, iconv ..."),
+    "linux-kernel-headers": ("platform-sdk", "Linux kernel userspace API headers"),
+    "windows-sdk": ("platform-sdk", "Windows SDK (Win32 API, COM, shell) and the Microsoft C runtime"),
+    "apple-sdk": ("platform-sdk", "Apple platform SDK (Cocoa, CoreFoundation, Mach, libdispatch ...)"),
+    "android-ndk": ("platform-sdk", "Android NDK (JNI, NDK system libraries)"),
+    "emscripten-sdk": ("platform-sdk", "Emscripten / WebAssembly SDK"),
+    "cuda-toolkit": ("platform-sdk", "NVIDIA CUDA toolkit"),
+    "compiler-runtime": ("language-runtime", "Compiler intrinsics, ABI and sanitizer runtime headers"),
+}
+_C99_HEADERS = frozenset(
+    """assert.h complex.h ctype.h errno.h fenv.h float.h inttypes.h iso646.h limits.h locale.h math.h setjmp.h
+    signal.h stdalign.h stdarg.h stdatomic.h stdbool.h stddef.h stdint.h stdio.h stdlib.h stdnoreturn.h string.h
+    tgmath.h threads.h time.h uchar.h wchar.h wctype.h""".split()
+)
+_WINDOWS_CRT_HEADERS = frozenset(
+    "windows.h winsock2.h ws2tcpip.h process.h io.h direct.h tchar.h conio.h dos.h crtdbg.h _mingw.h w32api.h".split()
+)
+_APPLE_ONLY_HEADERS = frozenset(
+    "targetconditionals.h availability.h availabilitymacros.h crt_externs.h codefragments.h qtml.h xtonx.h".split()
+)
+_COMPILER_HEADERS = frozenset(
+    """immintrin.h emmintrin.h xmmintrin.h smmintrin.h arm_neon.h arm_acle.h intrin.h cpuid.h x86intrin.h cxxabi.h
+    wasm_simd128.h""".split()
+)
+_PROBE_HEADERS = frozenset({"ac_nonexistent.h"})  # autoconf's "does the compiler reject a missing header" probe
+_LIBC_LIBS = frozenset(
+    normalize_dep_name(n) for n in "c m dl rt pthread pthreads threads libdl math socket nsl resolv posix4 util crypt "
+    "iconv intl backtrace gen thread".split()
+)
+_CPP_LIBS = frozenset(normalize_dep_name(n) for n in "filesystem stdc++ stdcxx libstdc++ libc++ atomic".split())
+_WINDOWS_LIBS = frozenset(
+    normalize_dep_name(n) for n in """bcrypt ole32 psapi shell32 vfw32 user32 gdi32 advapi32 ws2_32 winsock2 mfc msvcrt
+    winmm comctl32 comdlg32 oleaut32 uuid version shlwapi wininet winspool rpcrt4 crypt32 setupapi imm32 uxtheme dwmapi
+    mfplat""".split()
+)
+_APPLE_LIBS = frozenset(
+    normalize_dep_name(n) for n in """iokit securetransport coreservices corefoundation avfoundation videotoolbox
+    audiotoolbox metal coremedia corevideo cocoa appkit foundation security carbon coregraphics coretext""".split()
+)
+_ANDROID_LIBS = frozenset(normalize_dep_name(n) for n in "camera2ndk mediandk ohcodec android log".split())
+_CUDA_LIBS = frozenset(normalize_dep_name(n) for n in "CUDA CUDAToolkit cudart cublas cufft".split())
+_TOOL_NAMES = {"pkgconfig": "pkg-config", "pythoninterp": "python", "pythonlibs": "python", "pythonextensions": "python",
+               "perllibs": "perl", "jni": "java"}
+
+
+def platform_enabled() -> bool:
+    return os.environ.get("ACCUKNOX_INFER_PLATFORM", "on").strip().lower() not in ("0", "off", "false", "no")
+
+
+def platform_family(include_path: str) -> Optional[str]:
+    """Family of a system / standard / SDK header, or None for a probe that is not a header at all."""
+    key = include_path.lower()
+    base = key.rsplit("/", 1)[-1]
+    if key in _PROBE_HEADERS:
+        return None
+    if "/" not in key and "." not in base:
+        return "cpp-standard-library"
+    if key in _C99_HEADERS:
+        return "c-standard-library"
+    if key.startswith("cuda"):
+        return "cuda-toolkit"
+    if key.startswith("android/") or key in ("jni.h", "android_native_app_glue.h"):
+        return "android-ndk"
+    if key.startswith("emscripten/") or key == "emscripten.h":
+        return "emscripten-sdk"
+    if key.startswith(("sanitizer/", "x86intrin", "arm_")) or key in _COMPILER_HEADERS:
+        return "compiler-runtime"
+    if key.startswith(("linux/", "asm/", "asm-generic/")):
+        return "linux-kernel-headers"
+    if (key in _WINDOWS_CRT_HEADERS or _WINDOWS_SDK_RE.match(key) or key.startswith(("windows", "winapi/", "cygwin/", "wrl/"))
+            or base.startswith(("mmdeviceapi", "dsound"))):
+        return "windows-sdk"
+    if (key.startswith(_APPLE_SDK_PREFIXES + ("mach/", "mach-o/", "dispatch/", "objc/", "os/", "coreaudio/", "audiotoolbox/",
+                                              "avfoundation/")) or key in _APPLE_ONLY_HEADERS):
+        return "apple-sdk"
+    return "posix-libc"
+
+
+def platform_library(name: str) -> Optional[Tuple[str, str]]:
+    """Classify a library named by a build file: ('family', <family>) | ('tool', <name>) | ('system', <name>)."""
+    key = normalize_dep_name(name)
+    if key in _LIBC_LIBS:
+        return "family", "posix-libc"
+    if key in _CPP_LIBS:
+        return "family", "cpp-standard-library"
+    if key in _WINDOWS_LIBS:
+        return "family", "windows-sdk"
+    if key in _APPLE_LIBS:
+        return "family", "apple-sdk"
+    if key in _ANDROID_LIBS:
+        return "family", "android-ndk"
+    if key in _CUDA_LIBS:
+        return "family", "cuda-toolkit"
+    if key in _BUILD_TOOL_PACKAGES:
+        return "tool", _TOOL_NAMES.get(key, name.strip().lower())
+    if key in _CONFIGURE_NOISE:
+        return "system", _clean_library_name(name)
+    return None
 
 
 @lru_cache(maxsize=1)
@@ -295,7 +524,7 @@ def _version_from_parts(text: str, variants: List[str]) -> Optional[str]:
 
 def _version_from_macros(text: str, variants: List[str]) -> Optional[str]:
     """A single version macro, preferring one whose identifier names the library (ZLIBNG_VERSION over ZLIB_VERSION)."""
-    matches = [(i, v) for i, v in _VERSION_MACRO_RE.findall(text) if _usable_identifier(i)]
+    matches = [(i, v) for i, v in _VERSION_MACRO_RE.findall(_strip_comments(text)) if _usable_identifier(i)]
     if not matches:
         return None
     named = [m for m in matches if _identifier_matches(m[0], variants)]
@@ -359,6 +588,10 @@ def sniff_vendored_version(directory: str, name: str) -> Optional[str]:
         found = _version_from_cmake(cmake, variants)
         if found:
             return found
+    autoconf = _read_text(os.path.join(directory, "configure.ac"), 256_000)
+    init = re.search(r"AC_INIT\(\s*\[?\s*([A-Za-z0-9_.+-]+)\]?\s*,\s*\[?\s*(\d+\.\d+(?:\.\d+)*)", autoconf or "")
+    if init and _identifier_matches(init.group(1), variants):
+        return init.group(2)
     headers = _candidate_files(directory, variants)
     banner = re.compile(r"\b(?:%s)\s+version\s+v?(\d+\.\d+(?:\.\d+)+)" % "|".join(re.escape(v) for v in variants), re.IGNORECASE)
     # Gather every candidate, then prefer one that names the library, then the most specific (most components).
@@ -367,7 +600,7 @@ def sniff_vendored_version(directory: str, name: str) -> Optional[str]:
         text = _read_text(path, 256_000)
         if not text:
             continue
-        for identifier, found in _VERSION_MACRO_RE.findall(text):
+        for identifier, found in _VERSION_MACRO_RE.findall(_strip_comments(text)):
             if _usable_identifier(identifier):
                 named = _identifier_matches(identifier, variants)
                 candidates.append((0 if named else 1, -(found.count(".") + 1), order, found))
@@ -393,7 +626,7 @@ def sniff_vendored_version(directory: str, name: str) -> Optional[str]:
 
 
 def _any_named_macro(text: str, variants: List[str]) -> bool:
-    return any(_identifier_matches(i, variants) and _usable_identifier(i) for i, _v in _VERSION_MACRO_RE.findall(text))
+    return any(_identifier_matches(i, variants) and _usable_identifier(i) for i, _v in _VERSION_MACRO_RE.findall(_strip_comments(text)))
 
 
 def _is_ci_or_docker(rel: str, lower: str) -> bool:
@@ -452,6 +685,7 @@ class CppInferrer(LanguageInferrer):
 
     def infer(self, root: str, existing_names: Optional[Set[str]] = None) -> InferenceResult:
         root = os.path.abspath(root)
+        self._root = root
         result = InferenceResult()
         found: Dict[str, InferredDep] = {}
 
@@ -482,6 +716,7 @@ class CppInferrer(LanguageInferrer):
                     source_files.append(rel)
 
         submodules = _submodule_paths(root)
+        self._self_names = self._self_names_for(root)
         self._configure_libs = self._custom_configure(root)
         for dep in self._build_file_deps(root, submodules):
             add(dep)
@@ -492,7 +727,7 @@ class CppInferrer(LanguageInferrer):
         skip = {normalize_dep_name(n) for n in (existing_names or set())}
         # A repo that ships a package's own header directory (opencv2/, libavcodec/) *is* that package.
         for key, dep in list(found.items()):
-            if dep.source != SOURCE_VENDORED and self._ships_own_headers(dep.name):
+            if dep.source != SOURCE_VENDORED and dep.kind != "submodule" and self._ships_own_headers(dep.name):
                 del found[key]
         self._apply_build_versions(root, found)
         # A concrete implementation (libjpeg-turbo) makes the versionless API it implements (jpeglib.h) redundant.
@@ -534,6 +769,8 @@ class CppInferrer(LanguageInferrer):
         pkg = known_package(name)
         if not pkg:
             return False
+        if _load_header_map()[pkg].get("system"):
+            return False  # include/wx/gtk/ is wxWidgets' GTK port, not the GTK toolkit's own headers
         dirs = getattr(self, "_dir_names", set())
         for header in _load_header_map()[pkg].get("headers", []):
             if header.endswith("/") and header.rstrip("/").split("/")[0].lower() in dirs:
@@ -554,14 +791,27 @@ class CppInferrer(LanguageInferrer):
                 inc = match.group(2).strip().replace("\\", "/")
                 line = clean.count("\n", 0, match.start()) + 1
                 seen.setdefault(inc, []).append(f"{rel}:{line}")
+        platform_hits: Dict[str, Dict[str, List[str]]] = {}
         for inc, where in seen.items():
-            if is_system_header(inc):
+            if inc.lower().endswith(_DATA_INCLUDE_SUFFIXES):
+                continue
+            pkg = package_for_header(inc)
+            if is_system_header(inc) and not pkg:
+                if ("/" in inc or "." in inc) and self._is_first_party(inc, all_files):
+                    continue  # the repository's own types.h / stat.h shadows the system one
+                family = platform_family(inc)
+                if family:
+                    platform_hits.setdefault(family, {})[inc] = where
                 continue
             if self._is_first_party(inc, all_files):
                 continue
-            if "/" in inc.lstrip("./") and inc.lstrip("./").split("/")[0].lower() in getattr(self, "_dir_names", ()):
+            pkg_is_system = bool(pkg and _load_header_map()[pkg].get("system"))
+            first = inc.lstrip("./").split("/")[0].lower()
+            if "/" in inc.lstrip("./") and first in getattr(self, "_dir_names", ()) and first not in GENERIC_DIR_NAMES \
+                    and not pkg_is_system:
                 continue  # <libavutil/x.h> where libavutil/ is a directory of this repo (generated headers)
-            pkg = package_for_header(inc)
+                # (not for OS libraries: a port directory named gtk/ or x11/ is not GTK's or X11's headers;
+                #  not for include/ or src/: include/cef_app.h is CEF's, not this repository's)
             declared = getattr(self, "_configure_libs", {}).get(inc.lower())
             if declared and not pkg:
                 name, constraint, where_declared = declared
@@ -600,6 +850,10 @@ class CppInferrer(LanguageInferrer):
                 )
             else:
                 result.unresolved_includes[inc] = len(where)
+        if platform_enabled():
+            for family, hits in platform_hits.items():
+                dep = self._family_dep(family, hits, "includes")
+                add(dep)
 
     @staticmethod
     def _is_first_party(inc: str, all_files: Dict[str, List[str]]) -> bool:
@@ -684,18 +938,35 @@ class CppInferrer(LanguageInferrer):
         deps.extend(self._gitmodules(root))
         return deps
 
+    @staticmethod
+    def _tree_identity(directory: str) -> Optional[str]:
+        """Header-map package named by the vendored tree's own build files (AC_INIT / project()), if any."""
+        for fname, pattern in (("configure.ac", r"AC_INIT\(\s*\[?\s*([A-Za-z0-9_.+-]+)"),
+                               ("CMakeLists.txt", r"\bproject\s*\(\s*([A-Za-z0-9_.+-]+)")):
+            text = _read_text(os.path.join(directory, fname), 256_000)
+            match = re.search(pattern, text, re.IGNORECASE) if text else None
+            if match:
+                return known_package(match.group(1))
+        return None
+
     def _git_dep(self, name, url, ref, evidence, root_dir, kind, directory=None) -> InferredDep:
         """A git-sourced dependency; promoted to a registry purl only if its version can be resolved."""
         version = _tag_version(ref)
         if not version and directory and os.path.isdir(directory):
             version = sniff_vendored_version(directory, name)
-        pkg = known_package(name)
+        repo_name = re.sub(r"\.git$", "", (url or "").rstrip("/").rsplit("/", 1)[-1].rsplit(":", 1)[-1])
+        pkg = (known_package(repo_name) if repo_name else None) or known_package(name)  # libjpeg-turbo, not jpeg
+        tree_pkg = self._tree_identity(directory) if directory and os.path.isdir(directory) else None
+        if tree_pkg and tree_pkg != pkg:
+            pkg = tree_pkg  # a repository called libjpeg-turbo whose tree says AC_INIT([libjpeg]) *is* IJG libjpeg
         if pkg and version:
             conan = _load_header_map()[pkg]["conan"]
             return InferredDep(conan, version, _conan_purl(conan, version), "conan", CONFIDENCE_A if _tag_version(ref) else CONFIDENCE_B,
                                SOURCE_REGISTRY, evidence, repo_url=strip_url_credentials(url or "") or None, kind=kind)
         ref_version = version or (ref if ref and _SHA_RE.match(ref) else None)
         purl, clean_url = _git_purl(name, ref_version, url)
+        if pkg:  # submodule "png" (libpng@<sha>) is the same component an #include <png.h> yields
+            name = _load_header_map()[pkg]["conan"]
         return InferredDep(name, version or ref_version, purl, "github" if purl.startswith("pkg:github") else "generic",
                            CONFIDENCE_A if ref_version else CONFIDENCE_C, SOURCE_GIT, evidence, repo_url=clean_url, kind=kind)
 
@@ -711,19 +982,18 @@ class CppInferrer(LanguageInferrer):
 
         for m in re.finditer(r"\bfind_package\s*\(\s*([A-Za-z0-9_+.-]+)([^)]*)\)", text, re.IGNORECASE):
             name, rest = m.group(1), m.group(2)
-            pkg = known_package(name)
-            if not pkg:
-                continue
             ver = re.search(r"(?:^|\s)(\d+(?:\.\d+)+)(?=\s|$)", rest)
-            conan = _load_header_map()[pkg]["conan"]
             exact = "EXACT" in rest.upper().split()
-            if ver and exact:
-                out.append(InferredDep(conan, ver.group(1), _conan_purl(conan, ver.group(1)), "conan", CONFIDENCE_A,
-                                       SOURCE_REGISTRY, [line_of(m.start())], kind="build-file"))
-            else:
-                out.append(InferredDep(conan, None, _conan_purl(conan, None), "conan", CONFIDENCE_C, SOURCE_INCLUDE,
-                                       [line_of(m.start())], constraint=(">=" + ver.group(1)) if ver else None,
-                                       kind="build-file"))
+            dep = self._pkgconfig_dep(name, "=" if ver and exact else (">=" if ver else None),
+                                      ver.group(1) if ver else None, line_of(m.start()))
+            if dep:
+                out.append(dep)
+
+        for m in re.finditer(r"\bpkg_(?:check|search)_modules\s*\(\s*[A-Za-z0-9_]+((?:[^()]|\([^()]*\))*)\)", text, re.IGNORECASE):
+            for name, op, ver in _pkgconfig_modules(m.group(1)):
+                dep = self._pkgconfig_dep(name, op, ver, line_of(m.start()))
+                if dep:
+                    out.append(dep)
 
         for m in re.finditer(r"\b(FetchContent_Declare|ExternalProject_Add)\s*\(\s*([A-Za-z0-9_.+-]+)((?:[^()]|\([^()]*\))*)\)",
                              text, re.IGNORECASE):
@@ -927,24 +1197,111 @@ class CppInferrer(LanguageInferrer):
                                    constraint=constraint.group(1) if constraint else None, kind="build-file"))
         return out
 
+    def _self_names_for(self, root: str) -> Set[str]:
+        """Names that refer to the scanned project itself (repo directory, CMake project()), never a dependency."""
+        names = {normalize_dep_name(os.path.basename(root))}
+        for fname in ("CMakeLists.txt",):
+            text = _read_text(os.path.join(root, fname), 256_000)
+            for m in re.finditer(r"\bproject\s*\(\s*([A-Za-z0-9_.+-]+)", text or "", re.IGNORECASE):
+                names.add(normalize_dep_name(m.group(1)))
+        return names
+
+    def _language_standard(self, family: str) -> Optional[str]:
+        """'C++17' / 'C11' from the root CMakeLists.txt or meson.build, as the version constraint of a language
+        runtime family (the toolchain itself is not versioned in the source tree)."""
+        root = getattr(self, "_root", None)
+        if not root or family not in ("cpp-standard-library", "c-standard-library"):
+            return None
+        cxx = family == "cpp-standard-library"
+        for fname, patterns in (
+            ("CMakeLists.txt", (r"CMAKE_%s_STANDARD\s+(\d+)" % ("CXX" if cxx else "C"), r"cxx_std_(\d+)" if cxx else r"c_std_(\d+)")),
+            ("meson.build", (r"%s_std\s*=\s*'?(?:gnu|c)\+\+(\d+)" % "cpp" if cxx else r"\bc_std\s*=\s*'?(?:gnu|c)(\d+)",)),
+        ):
+            text = _read_text(os.path.join(root, fname), 256_000)
+            for pattern in patterns if text else ():
+                match = re.search(pattern, text)
+                if match:
+                    return ("C++" if cxx else "C") + match.group(1)
+        return None
+
+    def _family_dep(self, family: str, items: Dict[str, List[str]], label: str) -> InferredDep:
+        category, description = PLATFORM_FAMILIES[family]
+        names = sorted(items)
+        shown = ", ".join(names[:8]) + (f" (+{len(names) - 8} more)" if len(names) > 8 else "")
+        evidence = [f"{label}: {shown}"]
+        for name in names:
+            first = items[name][:1]
+            if first and first[0] not in evidence:
+                evidence.append(first[0])
+            if len(evidence) >= 3:
+                break
+        return InferredDep(family, None, _generic_purl(family, None), "generic", CONFIDENCE_C, SOURCE_INCLUDE, evidence,
+                           constraint=self._language_standard(family), kind="platform", category=category,
+                           description=description)
+
+    def _platform_dep(self, name: str, where: str) -> Optional[InferredDep]:
+        """A build-file entry that is a platform facility or a build tool rather than a library."""
+        hit = platform_library(name)
+        if hit is None or not platform_enabled():
+            return None
+        kind, value = hit
+        if kind == "family":
+            return self._family_dep(value, {name: [where]}, "links")
+        category = "build-tool" if kind == "tool" else "system-library"
+        return InferredDep(value, None, _generic_purl(value, None), "generic", CONFIDENCE_C, SOURCE_INCLUDE, [where],
+                           kind="platform", category=category,
+                           description="Build-time tool required by the build files" if kind == "tool" else None)
+
+    def _pkgconfig_dep(self, name: str, op: Optional[str], version: Optional[str], where: str) -> Optional[InferredDep]:
+        """A library named by pkg-config / find_package. Known packages use the header map identity; unknown ones
+        are still real dependencies (that is what the build asks the system for), so they are listed versionless."""
+        pkg = known_package(name)
+        if pkg:
+            conan = _load_header_map()[pkg]["conan"]
+            if op == "=" and version:
+                return InferredDep(conan, version, _conan_purl(conan, version), "conan", CONFIDENCE_A,
+                                   SOURCE_REGISTRY, [where], kind="build-file")
+            return InferredDep(conan, None, _conan_purl(conan, None), "conan", CONFIDENCE_C, SOURCE_INCLUDE, [where],
+                               constraint=f"{op}{version}" if op and version else None, kind="build-file")
+        platform = self._platform_dep(name, where)
+        if platform:
+            return platform
+        clean = _clean_library_name(name)
+        key = normalize_dep_name(clean)
+        if (len(key) < 2 or key in _BUILD_TOOL_PACKAGES or key in _CONFIGURE_NOISE
+                or key in getattr(self, "_self_names", set())):
+            return None
+        return InferredDep(clean, None, _generic_purl(clean, None), "generic", CONFIDENCE_C, SOURCE_INCLUDE, [where],
+                           constraint=f"{op}{version}" if op and version else None, kind="build-file")
+
     def _autotools(self, path: str, rel: str) -> List[InferredDep]:
         text = _read_text(path)
         if not text:
             return []
         out: List[InferredDep] = []
-        for m in re.finditer(r"PKG_CHECK_MODULES\(\s*\[?\w+\]?\s*,\s*\[?\s*([A-Za-z0-9_.+-]+)\s*(?:(>=|=|>)\s*([0-9][0-9.]*))?", text):
-            pkg = known_package(m.group(1))
-            if not pkg:
+        for m in re.finditer(r"PKG_CHECK_MODULES\(", text):
+            body = _balanced(text, m.end() - 1)
+            args = _split_top_level(body)
+            if len(args) < 2:
                 continue
-            conan = _load_header_map()[pkg]["conan"]
             line = f"{rel}:{text.count(chr(10), 0, m.start()) + 1}"
-            if m.group(2) == "=" and m.group(3):
-                out.append(InferredDep(conan, m.group(3), _conan_purl(conan, m.group(3)), "conan", CONFIDENCE_A,
-                                       SOURCE_REGISTRY, [line], kind="build-file"))
-            else:
-                out.append(InferredDep(conan, None, _conan_purl(conan, None), "conan", CONFIDENCE_C, SOURCE_INCLUDE,
-                                       [line], constraint=f"{m.group(2)}{m.group(3)}" if m.group(3) else None,
-                                       kind="build-file"))
+            for name, op, ver in _pkgconfig_modules(args[1]):
+                dep = self._pkgconfig_dep(name, op, ver, line)
+                if dep:
+                    out.append(dep)
+        # AC_CHECK_LIB([jbig], [jbg_dec_init], ...) / AC_SEARCH_LIBS(func, [lib1 lib2]): libraries the build links when found
+        libs: List[Tuple[str, int]] = []
+        for m in re.finditer(r"\bAC_CHECK_LIB\(\s*\[?\s*([^\],)\s]+)", text):
+            libs.append((m.group(1), m.start()))
+        for m in re.finditer(r"\bAC_SEARCH_LIBS\(\s*\[?[^,\]]*\]?\s*,\s*\[?([^\],)]+)", text):
+            libs.extend((lib, m.start()) for lib in m.group(1).split())
+        for lib, pos in libs:
+            lib = lib[2:] if lib.startswith("-l") else lib
+            if not lib or "$" in lib or "@" in lib:
+                continue
+            dep = self._pkgconfig_dep(lib, None, None, f"{rel}:{text.count(chr(10), 0, pos) + 1}")
+            if dep:
+                out.append(dep)
         return out
 
     # Hand-written ./configure scripts (FFmpeg and friends) declare their external libraries with helper
