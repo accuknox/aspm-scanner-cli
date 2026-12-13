@@ -57,7 +57,9 @@ class InferredDep:
     evidence: List[str] = field(default_factory=list)
     repo_url: Optional[str] = None
     constraint: Optional[str] = None
-    kind: str = "source-import"  # source-import | build-file | vendored | submodule
+    kind: str = "source-import"  # source-import | build-file | vendored | submodule | platform
+    category: Optional[str] = None  # platform deps only: language-runtime | platform-sdk | build-tool | system-library
+    description: Optional[str] = None
 
     @property
     def lookup_eligible(self) -> bool:
@@ -77,12 +79,16 @@ class InferredDep:
             props.append({"name": PROP_PREFIX + "evidence", "value": "; ".join(self.evidence[:3])})
         if self.constraint:
             props.append({"name": PROP_PREFIX + "version-constraint", "value": self.constraint})
+        if self.category:
+            props.append({"name": PROP_PREFIX + "category", "value": self.category})
         comp: Dict[str, Any] = {
             "type": "library",
             "bom-ref": self.purl or f"inferred:{self.ecosystem}:{self.name}",
             "name": self.name,
             "properties": props,
         }
+        if self.description:
+            comp["description"] = self.description
         if self.version:
             comp["version"] = self.version
         if self.purl:
