@@ -761,7 +761,7 @@ An SSH repository URL (`git@host:org/repo.git`) is sent as `https://host/org/rep
 
 Nothing is uploaded unless every issue and hotspot was fetched, because AccuKnox treats a finding missing from an upload as fixed. In that case the reason is logged, AccuKnox keeps the last complete results, and the run fails. With `--softfail` it passes with a warning instead; nothing is uploaded either way. Examples: a page of results failed, more than 10,000 issues or hotspots, or results changed during the fetch. If only extra details are missing (a description or a code snippet), the results are uploaded with a warning.
 
-When `sq-sast` also runs the SonarQube scan (`--command` without `--skip-sonar-scan`), add `-Dsonar.qualitygate.wait=true` so the scanner waits for SonarQube to finish processing the analysis. Otherwise the fetch can start while results are still changing.
+When `sq-sast` also runs the SonarQube scan (`--command` without `--skip-sonar-scan`), it waits up to 10 minutes for SonarQube to finish processing the analysis before fetching, so the results are from this scan. If SonarQube reports that processing failed, or it takes longer, nothing is uploaded and the run fails (or passes with a warning under `--softfail`).
 
 Typical `--command` value:
 
