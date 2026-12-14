@@ -229,18 +229,13 @@ Workaround:
 
 ## Current Limitations And Workarounds
 
-### `sq-sast --skip-sonar-scan` still requires `--command`
+### Fetching `sq-sast` results without running a SonarQube scan
 
-The parser currently requires `--command` even when `--skip-sonar-scan` is used.
-
-Workaround:
-
-- Still provide Sonar metadata in `--command`, especially `-Dsonar.projectKey`, `-Dsonar.host.url`, and `-Dsonar.token`, so the fetcher can retrieve results.
-
-Example:
+Pass `--project` with the project URL (or key plus `SONAR_HOST_URL`) instead of `--command`; the token comes from `SONAR_TOKEN`:
 
 ```bash
-accuknox-aspm-scanner scan --skip-upload sq-sast --skip-sonar-scan --command "-Dsonar.projectKey=my-project -Dsonar.host.url=https://sonarqube.internal -Dsonar.token=$SONAR_TOKEN"
+export SONAR_TOKEN=<TOKEN>
+accuknox-aspm-scanner scan --skip-upload sq-sast --project "https://sonarqube.internal/dashboard?id=my-project"
 ```
 
 ### DAST local mode is partial

@@ -4,6 +4,7 @@ from typing import Optional, Literal
 from aspm_cli.utils.logger import Logger
 from aspm_cli.utils.common import ALLOWED_SCAN_TYPES
 from aspm_cli.utils.sbom import validate_sbom_command
+from aspm_cli.utils.sonar_target import resolve_sonar_target
 
 # Return code constants
 PASS_RETURN_CODE = 0
@@ -136,10 +137,11 @@ class ConfigValidator:
             Logger.get_logger().debug(f"IAC scan configuration error: {concise_msg}")
             raise ValueError(concise_msg)
 
-    def validate_sq_sast_scan(self, skip_sonar_scan: bool, command: str, container_mode: bool, repo_url: Optional[str], branch: Optional[str], commit_sha: Optional[str], pipeline_url: Optional[str], severity: str):
+    def validate_sq_sast_scan(self, skip_sonar_scan: bool, command: str, container_mode: bool, repo_url: Optional[str], branch: Optional[str], commit_sha: Optional[str], pipeline_url: Optional[str], severity: str, project: Optional[str] = None):
         class SQSAScanConfig(BaseModel):
             skip_sonar_scan: bool
-            command: str = Field(..., min_length=1, description="Command arguments for SQ SAST scanner")
+            command: str = Field("", description="Command arguments for SQ SAST scanner")
+            project: Optional[str] = None
             container_mode: bool
             repo_url: Optional[str]
             branch: Optional[str]
@@ -169,15 +171,17 @@ class ConfigValidator:
                 return ",".join(sorted(provided_severities))
 
             @model_validator(mode='after')
-            def check_sonar_command_if_not_skipped(self) -> 'SQSAScanConfig':
-                if not self.skip_sonar_scan and not self.command:
-                    raise ValueError("Command is required for SQ SAST scan if not skipping SonarQube scan.")
+            def check_sonar_target(self) -> 'SQSAScanConfig':
+                missing = resolve_sonar_target(self.project, self.command).missing()
+                if missing:
+                    raise ValueError("Missing " + "; ".join(missing) + ".")
                 return self
 
         try:
             SQSAScanConfig(
                 skip_sonar_scan=skip_sonar_scan,
-                command=command,
+                command=command or "",
+                project=project,
                 container_mode=container_mode,
                 repo_url=repo_url,
                 branch=branch,

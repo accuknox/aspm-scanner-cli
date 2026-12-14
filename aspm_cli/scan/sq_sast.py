@@ -8,15 +8,25 @@ from aspm_cli.utils import docker_pull
 from aspm_cli.utils.docker_runtime import build_docker_run_prefix
 from aspm_cli.utils.logger import Logger
 from aspm_cli.utils.subprocess_utils import utf8_text
+from aspm_cli.utils.sonar_target import resolve_sonar_target
+from aspm_cli.utils.ingest_identity import https_repo_url
+from urllib.parse import urlsplit
+
+# Git hosts the AccuKnox SonarQube parser builds file links for, matched on the first part of
+# the host name. For any other host it currently skips findings that have a file location.
+LINKED_GIT_HOSTS = ("github", "gitlab", "bitbucket")
+
 
 class SQSASTScanner:
     sast_image = os.getenv("SCAN_IMAGE", "public.ecr.aws/k9v9d5v2/sonarsource/sonar-scanner-cli:11.4")
     DEFAULT_SEVERITY = "INFO,MINOR,MAJOR,CRITICAL,BLOCKER,LOW,MEDIUM,HIGH"
 
     def __init__(self, skip_sonar_scan, command, container_mode=False, repo_url=None, branch=None,
-                 commit_sha=None, pipeline_url=None, severity=None):
+                 commit_sha=None, pipeline_url=None, severity=None, project=None):
         """
-        :param command: Raw command string (e.g., "-Dsonar.projectKey=... -Dsonar.token=...")
+        :param command: Raw command string (e.g., "-Dsonar.projectKey=... -Dsonar.token=...").
+            Optional: without it the SonarQube scan is skipped and existing results are fetched.
+        :param project: SonarQube project key or project URL to fetch results for
         :param container_mode: If True, run sonar-scanner natively instead of Docker
         :param repo_url: Git repository URL
         :param branch: Branch name
@@ -24,10 +34,12 @@ class SQSASTScanner:
         :param pipeline_url: CI/CD pipeline URL
         :param severity: Comma-separated severities that fail the scan
         """
-        self.skip_sonar_scan = skip_sonar_scan
-        self.command = command
+        self.command = command or ""
+        # Nothing to hand to sonar-scanner without --command: fetch only.
+        self.skip_sonar_scan = skip_sonar_scan or not self.command.strip()
         self.container_mode = container_mode
-        self.repo_url = repo_url
+        # AccuKnox fails the whole SonarQube import on an SSH URL, so send the https form.
+        self.repo_url = https_repo_url(repo_url)
         self.branch = branch
         self.commit_sha = commit_sha
         self.pipeline_url = pipeline_url
@@ -37,11 +49,12 @@ class SQSASTScanner:
             if s.strip()
         ]
 
-        # Extract needed values from command (for fetcher)
-        self.sonar_project_key = self._extract_arg("-Dsonar.projectKey")
-        self.sonar_token = self._extract_arg("-Dsonar.token")
-        self.sonar_host_url = self._extract_arg("-Dsonar.host.url")
-        self.sonar_org_id = self._extract_arg("-Dsonar.organization")
+        # Values for the fetcher: --project, then -Dsonar.* in --command, then env vars.
+        target = resolve_sonar_target(project, self.command)
+        self.sonar_project_key = target.project_key
+        self.sonar_token = target.token
+        self.sonar_host_url = target.host_url
+        self.sonar_org_id = target.organization
 
     def run(self):
         try:
@@ -49,8 +62,20 @@ class SQSASTScanner:
             if not self.skip_sonar_scan:
                 returncode = self._run_sq_scan()
             else:
-                Logger.get_logger().info("SQ SAST scan skipped.")
+                Logger.get_logger().info(
+                    f"SQ SAST scan skipped; fetching existing results for {self.sonar_project_key}."
+                )
+            if not self.repo_url:
+                Logger.get_logger().warning(
+                    "No repository URL (pass --repo-url, or run inside a git checkout). "
+                    "AccuKnox currently fails to import SonarQube results without one."
+                )
+            else:
+                self._warn_if_host_not_linked()
             result_file = self._run_ak_scan()
+            if result_file is None:
+                # Nothing to upload; exit code 1 lets --softfail decide pass or fail.
+                return 1, None
             self._process_result_file(result_file)
             if self._severity_threshold_met(result_file):
                 Logger.get_logger().error(
@@ -105,15 +130,31 @@ class SQSASTScanner:
             fetcher = SonarQubeFetcher(
                 sq_url=self.sonar_host_url,
                 auth_token=self.sonar_token,
-                sq_projects=f"^{self.sonar_project_key}$",
                 sq_org=self.sonar_org_id,
                 report_path=""
             )
-            results = asyncio.run(fetcher.fetch_all())
-            return results[0]
+            try:
+                return asyncio.run(fetcher.fetch_main_branch(self.sonar_project_key))
+            except RuntimeError as e:
+                # Raised, with no file saved, when any finding could not be fetched.
+                # Returning no file means nothing is uploaded.
+                Logger.get_logger().error(
+                    f"{str(e).rstrip('.')}. Nothing was uploaded; AccuKnox keeps showing the last complete results."
+                )
+                return None
         except Exception as e:
             Logger.get_logger().error(f"Error during AccuKnox SQ Fetcher: {e}")
             raise
+
+    def _warn_if_host_not_linked(self):
+        """Warn when AccuKnox will skip findings because it can't link to this git host."""
+        host = urlsplit(self.repo_url).hostname or ""
+        if host.split(".")[0] in LINKED_GIT_HOSTS:
+            return
+        Logger.get_logger().warning(
+            f"AccuKnox doesn't support git host '{host or self.repo_url}' yet: SonarQube findings "
+            "with a file location are currently not imported for it."
+        )
 
     def _process_result_file(self, file_path):
         """Append metadata to result JSON."""
@@ -162,10 +203,3 @@ class SQSASTScanner:
         except Exception as e:
             Logger.get_logger().error(f"Error evaluating SQ SAST severity threshold: {e}")
             raise
-
-    def _extract_arg(self, key):
-        """Extracts a value from the raw command string (e.g. -Dsonar.projectKey=foo)."""
-        for arg in shlex.split(self.command):
-            if arg.startswith(key + "="):
-                return arg.split("=", 1)[1]
-        return None
