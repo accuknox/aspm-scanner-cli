@@ -243,6 +243,11 @@ def build_delta_bom(merged: Dict[str, Any], original_refs: set) -> Optional[Dict
     ]
     if not delta:
         return None
+    for comp in delta:
+        # the advisory lookup matches Conan packages by *name*: a component declared as "curl" must ask as "libcurl"
+        conan = re.match(r"^pkg:conan/([^/@?#]+)", comp.get("purl") or "")
+        if conan:
+            comp["name"] = unquote(conan.group(1))
     return {"bomFormat": "CycloneDX", "specVersion": "1.5", "version": 1, "components": delta}
 
 

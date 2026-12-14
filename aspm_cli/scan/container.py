@@ -28,6 +28,7 @@ from aspm_cli.utils.sbom_license_merge import (
 )
 from aspm_cli.utils.sbom_merge import (
     append_components,
+    spdx_to_cyclonedx_index,
     build_delta_bom,
     count_components,
     link_added_components,
@@ -36,7 +37,8 @@ from aspm_cli.utils.sbom_merge import (
     merge_vulnerabilities,
 )
 from aspm_cli.inference import infer_dependencies
-from aspm_cli.inference.base import normalize_dep_name
+from aspm_cli.inference.base import existing_index
+from aspm_cli.inference.cpp import canonical_conan_purl
 from aspm_cli.scan.trivy_runner import _fix_result_file_permissions_if_docker
 from aspm_cli.utils.docker_runtime import build_docker_run_prefix, trivy_scan_needs_docker_socket
 from colorama import Fore
@@ -323,14 +325,13 @@ class ContainerScanner:
             if rc != 0:
                 return rc
 
-        names = {
-            normalize_dep_name(c.get("name", ""))
-            for c in (doc.get("packages") if spdx else doc.get("components")) or []
-            if isinstance(c, dict)
-        }
+        reported = list((spdx_to_cyclonedx_index(doc) if spdx else doc).get("components") or [])
         if self._syft_doc:
-            names |= {normalize_dep_name(c.get("name", "")) for c in self._syft_doc.get("components") or []
-                      if isinstance(c, dict) and c.get("type") != "file"}
+            for comp in self._syft_doc.get("components") or []:
+                if isinstance(comp, dict) and comp.get("purl"):
+                    comp["purl"] = canonical_conan_purl(comp["purl"])  # the declared name is kept
+            reported += self._syft_doc.get("components") or []
+        names = existing_index(reported)
         inferred = []
         if infer:
             try:

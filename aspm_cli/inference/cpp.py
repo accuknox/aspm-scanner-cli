@@ -33,7 +33,13 @@ from aspm_cli.inference.base import (
     LanguageInferrer,
     normalize_dep_name,
     strip_url_credentials,
+    canonical_version,
+    identity_key,
+    is_reported,
+    normalize_existing,
 )
+from aspm_cli.inference import perl as perl_packages, python as python_packages
+from aspm_cli.inference.vendored import GENERIC_DIR_NAMES, PRUNE_DIRS, VENDOR_DIRS, iter_vendored_dirs
 
 CPP_EXTENSIONS = frozenset(
     {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".ipp", ".inl", ".cu", ".cuh", ".m", ".mm"}
@@ -41,17 +47,6 @@ CPP_EXTENSIONS = frozenset(
 HEADER_EXTENSIONS = frozenset({".h", ".hh", ".hpp", ".hxx", ".ipp", ".inl", ".cuh"})
 MAX_SOURCE_BYTES = 1_000_000
 MAX_FILES = 50_000
-PRUNE_DIRS = frozenset(
-    {".git", ".hg", ".svn", "node_modules", "__pycache__", ".idea", ".vscode", "CMakeFiles", "_deps", ".cache"}
-)
-VENDOR_DIRS = frozenset(
-    {"third_party", "third-party", "thirdparty", "extern", "external", "externals", "vendor", "deps", "ext", "contrib", "3rdparty"}
-)
-# Directory names that are never a package ("include", "src", ...) even when found under a vendor dir.
-GENERIC_DIR_NAMES = frozenset(
-    {"include", "includes", "src", "source", "lib", "libs", "bin", "doc", "docs", "test", "tests", "cmake",
-     "build", "scripts", "tools", "examples", "samples", "data", "licenses", "license", "patches"}
-)
 WRAPPER_SUFFIXES = ("-cmake", "_cmake")  # build glue next to a dependency, e.g. contrib/zlib-ng-cmake
 
 # C/C++ standard + POSIX/system header roots that are never third-party dependencies.
@@ -89,8 +84,12 @@ _CONFIGURE_NOISE = frozenset({  # configure checks for the platform / libc, not 
     "securetransport", "camera2ndk", "mediandk", "ohcodec", "opencl", "vdpau", "mmal_core", "mmal", "raw1394",
     "coreservices", "corefoundation", "avfoundation", "videotoolbox", "audiotoolbox", "metal", "mfplat",
 })
-_VERSION_RE = re.compile(r"\d+(?:\.\d+)+[a-z]?")
-_SEMVER_TAG_RE = re.compile(r"^(?:[A-Za-z][A-Za-z_-]*[-_]?)?v?(\d+(?:[._]\d+)+[a-z]?)$")
+_VERSION_SUFFIX = (
+    r"(?:(?:[-._~]?(?:alpha|beta|preview|pre|rc|dev|post)(?![A-Za-z])(?:[-._]?\d+)?)|(?: (?:alpha|beta|rc)[-. ]?\d+)"
+    r"|(?:(?:a|b|p)\d+)|(?:[a-z]{1,2}(?![A-Za-z0-9])))?"
+)
+_VERSION_RE = re.compile(r"\d+(?:\.\d+)+" + _VERSION_SUFFIX, re.IGNORECASE)
+_SEMVER_TAG_RE = re.compile(r"^(?:[A-Za-z][A-Za-z_-]*[-_]?)?v?(\d+(?:[._]\d+)+" + _VERSION_SUFFIX + r")$", re.IGNORECASE)
 _SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 
 
@@ -397,6 +396,18 @@ def _conan_purl(name: str, version: Optional[str]) -> str:
     return f"pkg:{kind}/{name}@{version}" if version else f"pkg:{kind}/{name}"
 
 
+def canonical_conan_purl(purl: str) -> str:
+    """pkg:conan/curl@7.87.0 -> pkg:conan/libcurl@7.87.0: advisories are filed under the Conan Center recipe name."""
+    match = re.match(r"^pkg:conan/([^/@?#]+)(@[^?#]+)?$", purl or "")
+    pkg = known_package(match.group(1)) if match else None
+    if not pkg:
+        return purl
+    recipe = _load_header_map()[pkg]["conan"]
+    if normalize_dep_name(recipe) in _not_on_conan_center():
+        return purl
+    return f"pkg:conan/{recipe}{match.group(2) or ''}"
+
+
 def _generic_purl(name: str, version: Optional[str], vcs_url: Optional[str] = None) -> str:
     purl = f"pkg:generic/{name}" + (f"@{version}" if version else "")
     if vcs_url:
@@ -475,7 +486,18 @@ _PART_DEF_RE = re.compile(
     re.MULTILINE | re.IGNORECASE,
 )
 _VERSION_MACRO_RE = re.compile(
-    r'^\s*#\s*define\s+([A-Za-z_]\w*VER(?:SION)?\w*)\s+"?[^"\n]*?(\d+\.\d+(?:\.\d+)*[a-z]?)', re.MULTILINE | re.IGNORECASE
+    r'^\s*#\s*define\s+([A-Za-z_]\w*VER(?:SION)?\w*)\s+"?[^"\n]*?(\d+(?:\.\d+)+' + _VERSION_SUFFIX + r')',
+    re.MULTILINE | re.IGNORECASE,
+)
+# FOO_VERSION "1.0 Alpha-1" / "8.6p1" / "v551": the release string exactly as the library spells it
+_VERSION_LITERAL_RE = re.compile(
+    r'^\s*#\s*define\s+([A-Za-z_]\w*VERSION(?:_STRING|_STR|_TEXT)?)\s+"(v?\d[0-9A-Za-z._+~-]{0,30}(?: (?:alpha|beta|rc)[-. ]?\d+)?)"',
+    re.MULTILINE | re.IGNORECASE,
+)
+_PORTABLE_RE = re.compile(r'^\s*#\s*define\s+\w+_PORTABLE\s+"(p\d+)"', re.MULTILINE)
+# jquery-ui-1.13.1, libxml2-2.9.12, boost_1_63_0: the folder states the version, it is not part of the name
+_DIR_VERSION_RE = re.compile(
+    r"^(?P<name>.*?[A-Za-z0-9+])[-_]v?(?P<version>\d+(?:[._]\d+)+(?:[a-z]{1,2}|[-._]?(?:alpha|beta|rc)\d*)?)$", re.IGNORECASE
 )
 _CMAKE_VERSION_SET_RE = re.compile(
     r'^\s*set\s*\(\s*(\w*VERSION\w*)\s+"?(\d+(?:\.\d+)+)"?\s*\)', re.MULTILINE | re.IGNORECASE
@@ -570,7 +592,7 @@ def _candidate_files(directory: str, variants: List[str]) -> List[str]:
     return [path for _depth, path in found[:60]]
 
 
-def sniff_vendored_version(directory: str, name: str) -> Optional[str]:
+def _sniff_structured(directory: str, name: str) -> Optional[str]:
     """Best-effort version of a vendored tree.
 
     Order: VERSION file, CMake (project(VERSION)/set(X_VERSION)/MAJOR-MINOR parts), version headers
@@ -600,8 +622,12 @@ def sniff_vendored_version(directory: str, name: str) -> Optional[str]:
         text = _read_text(path, 256_000)
         if not text:
             continue
-        for identifier, found in _VERSION_MACRO_RE.findall(_strip_comments(text)):
+        code = _strip_comments(text)
+        portable = _PORTABLE_RE.search(code)  # OpenSSH: SSH_VERSION "OpenSSH_8.6" + SSH_PORTABLE "p1"
+        for identifier, found in _VERSION_MACRO_RE.findall(code):
             if _usable_identifier(identifier):
+                if portable and portable.group(1) not in found:
+                    found += portable.group(1)
                 named = _identifier_matches(identifier, variants)
                 candidates.append((0 if named else 1, -(found.count(".") + 1), order, found))
         parts = _version_from_parts(text, variants)
@@ -623,6 +649,68 @@ def sniff_vendored_version(directory: str, name: str) -> Optional[str]:
             if match:
                 return match.group(1)
     return None
+
+
+def _numeric_core(version: str) -> str:
+    match = re.match(r"v?(\d+(?:\.\d+)*)", version.strip(), re.IGNORECASE)
+    return canonical_version(match.group(1)) if match else ""
+
+
+def _is_placeholder(version: Optional[str]) -> bool:
+    return bool(version) and not _numeric_core(version).strip("0.")  # project(x VERSION 0.0.0)
+
+
+def _refines(detailed: str, plain: str) -> bool:
+    """``detailed`` is ``plain`` spelled out: 8.6p1 / 8.6.0, 1.0.2zd / 1.0.2, 2.0.0beta11 / 2.0.0."""
+    a, b = _numeric_core(detailed), _numeric_core(plain)
+    return bool(a and b) and (a == b or a.startswith(b + "."))
+
+
+def _named_literal(directory: str, variants: List[str]) -> Optional[str]:
+    for path in _candidate_files(directory, variants):
+        text = _read_text(path, 256_000)
+        if not text:
+            continue
+        code = _strip_comments(text)
+        for identifier, found in _VERSION_LITERAL_RE.findall(code):
+            digits = found.lstrip("vV")
+            if (_usable_identifier(identifier) and _identifier_matches(identifier, variants)
+                    and ("." in digits or len(digits) >= 3) and not _is_placeholder(found)):
+                portable = _PORTABLE_RE.search(code)
+                return found + (portable.group(1) if portable and portable.group(1) not in found else "")
+    return None
+
+
+def _manifest_version(directory: str) -> Optional[str]:
+    for fname in ("package.json", "composer.json"):
+        text = _read_text(os.path.join(directory, fname), 256_000)
+        if text:
+            try:
+                version = json.loads(text).get("version")
+            except (ValueError, AttributeError):
+                continue
+            if isinstance(version, str) and re.match(r"^v?\d", version) and not _is_placeholder(version):
+                return version.strip()
+    return None
+
+
+def sniff_vendored_version(directory: str, name: str) -> Optional[str]:
+    """Best-effort version of a vendored tree.
+
+    package.json / composer.json, then build files and headers. A version string that names the library
+    ("1.0.2zd") wins over the numeric one a build file can express (project(VERSION 1.0.2)).
+    """
+    declared = _manifest_version(directory)
+    if declared:
+        return declared
+    variants = _name_variants(name)
+    literal = _named_literal(directory, variants)
+    structured = _sniff_structured(directory, name)
+    if _is_placeholder(structured):
+        structured = None
+    if literal and (not structured or _refines(literal, structured)):
+        return literal
+    return structured
 
 
 def _any_named_macro(text: str, variants: List[str]) -> bool:
@@ -692,6 +780,10 @@ class CppInferrer(LanguageInferrer):
         def add(dep: InferredDep) -> None:
             key = normalize_dep_name(dep.name)
             current = found.get(key)
+            if (current is not None and dep.version and current.version and dep.source == current.source == SOURCE_VENDORED
+                    and canonical_version(dep.version) != canonical_version(current.version)):
+                key = f"{key}@{canonical_version(dep.version)}"  # a second copy at another release
+                current = found.get(key)
             if current is None:
                 found[key] = dep
                 return
@@ -724,7 +816,12 @@ class CppInferrer(LanguageInferrer):
             add(dep)
         self._include_deps(root, source_files, all_files, result, add, submodules)
 
-        skip = {normalize_dep_name(n) for n in (existing_names or set())}
+        existing = dict(normalize_existing(existing_names))
+        for key, versions in list(existing.items()):  # "curl" reported elsewhere is our "libcurl"
+            pkg = known_package(key) if ":" not in key else None
+            if pkg:
+                alias = normalize_dep_name(_load_header_map()[pkg]["conan"])
+                existing[alias] = existing.get(alias, set()) | versions
         # A repo that ships a package's own header directory (opencv2/, libavcodec/) *is* that package.
         for key, dep in list(found.items()):
             if dep.source != SOURCE_VENDORED and dep.kind != "submodule" and self._ships_own_headers(dep.name):
@@ -739,7 +836,8 @@ class CppInferrer(LanguageInferrer):
                     del found[normalize_dep_name(other.name)]
         result.files_scanned = len(source_files)
         result.deps = sorted(
-            (d for key, d in found.items() if key not in skip), key=lambda d: (d.confidence, d.name.lower())
+            (d for d in found.values() if not is_reported(identity_key(d.name), d.version if d.source == SOURCE_VENDORED else None, existing)),
+            key=lambda d: (d.confidence, d.name.lower(), d.version or "")
         )
         return result
 
@@ -870,42 +968,34 @@ class CppInferrer(LanguageInferrer):
     # ---- vendored trees ---------------------------------------------------------------------
     def _vendored_deps(self, root, source_files, submodules=()) -> List[InferredDep]:
         deps: List[InferredDep] = []
-        seen: Set[str] = set()
         submodules = list(submodules)
-        for dirpath, dirnames, _files in os.walk(root):
-            dirnames[:] = [d for d in dirnames if d not in PRUNE_DIRS]
-            rel_dir = _rel(root, dirpath) if dirpath != root else ""
-            if any(rel_dir == sp or rel_dir.startswith(sp + "/") for sp in submodules):
-                dirnames[:] = []  # inside a submodule: its own layout is not ours to enumerate
-                continue
-            if rel_dir.count("/") + (1 if rel_dir else 0) > 4:
-                dirnames[:] = []
-                continue
-            if os.path.basename(dirpath).lower() not in VENDOR_DIRS:
-                continue
-            for child in sorted(dirnames):
-                path = os.path.join(dirpath, child)
-                rel = _rel(root, path)
-                if (rel in seen or child.lower() in GENERIC_DIR_NAMES or rel in submodules
-                        or not any(True for _ in os.scandir(path))):
-                    continue
-                seen.add(rel)
-                wrapper = child.lower().endswith(WRAPPER_SUFFIXES)
-                name = child[:-6] if wrapper else child
-                # A "-cmake" wrapper is build glue: its own version is not the dependency's version.
-                version = None if wrapper else sniff_vendored_version(path, child)
-                pkg = known_package(name)
-                evidence = [rel + "/"]
-                if pkg:  # same identity the include scan uses, so both fold into one component
-                    conan = _load_header_map()[pkg]["conan"]
-                    deps.append(InferredDep(conan, version, _conan_purl(conan, version), "conan",
-                                            CONFIDENCE_B if version else CONFIDENCE_C, SOURCE_VENDORED, evidence,
-                                            kind="vendored"))
-                else:
-                    deps.append(InferredDep(name, version, _generic_purl(name, version), "generic",
-                                            CONFIDENCE_B if version else CONFIDENCE_C, SOURCE_VENDORED,
-                                            evidence, kind="vendored"))
-            dirnames[:] = []  # children of a vendor dir are the deps themselves
+        for vendored in iter_vendored_dirs(root, submodules):
+            child, path = vendored.name, vendored.path
+            rel = _rel(root, path)
+            if (vendored.language or rel in submodules or python_packages.claims(path, child)
+                    or perl_packages.claims(path, child)):
+                continue  # Python and Perl packages are read by their own inferrers
+            wrapper = child.lower().endswith(WRAPPER_SUFFIXES)
+            name = child[:-6] if wrapper else child
+            dir_version = None
+            named = _DIR_VERSION_RE.match(name)
+            if named:
+                name, dir_version = named.group("name"), named.group("version").replace("_", ".")
+            # A "-cmake" wrapper is build glue: its own version is not the dependency's version.
+            version = None if wrapper else sniff_vendored_version(path, name)
+            if dir_version and not wrapper and (not version or _refines(dir_version, version)):
+                version = dir_version
+            pkg = known_package(name)
+            evidence = [rel + "/"]
+            if pkg:  # same identity the include scan uses, so both fold into one component
+                conan = _load_header_map()[pkg]["conan"]
+                deps.append(InferredDep(conan, version, _conan_purl(conan, version), "conan",
+                                        CONFIDENCE_B if version else CONFIDENCE_C, SOURCE_VENDORED, evidence,
+                                        kind="vendored"))
+            else:
+                deps.append(InferredDep(name, version, _generic_purl(name, version), "generic",
+                                        CONFIDENCE_B if version else CONFIDENCE_C, SOURCE_VENDORED,
+                                        evidence, kind="vendored"))
         return deps
 
     # ---- build files ------------------------------------------------------------------------
