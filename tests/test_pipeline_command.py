@@ -204,6 +204,17 @@ def test_sbom_runs_as_a_container_sbom(harness):
     assert harness.uploads[0][0] == "SBOM" and harness.uploads[0][1]["scanners"] == "SBOM"
 
 
+def test_asset_name_reaches_the_sbom_scan_only(harness):
+    assert run_pipeline(harness, scans="sast,sbom", asset_name="payments-api") == 0
+    assert harness.scan_args["CONTAINER"].asset_name == "payments-api"
+    assert not hasattr(harness.scan_args["SAST"], "asset_name")
+
+
+def test_blank_asset_name_is_rejected(harness):
+    assert run_pipeline(harness, scans="sbom", asset_name="  ") != 0
+    assert harness.uploads == []
+
+
 # ------------------------------------------------------------ AI analysis
 
 
