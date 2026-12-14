@@ -533,6 +533,12 @@ A version the repository itself states is never replaced, and vendored copies ne
 
 SBOM upload requires `--project-name` (or `ACCUKNOX_PROJECT_NAME`). The project does not need to exist beforehand: if it is missing, AccuKnox creates it automatically from this name. `--project-name` is not required for vulnerability scans. Legacy env `ACCUKNOX_PROJECT` is also accepted.
 
+**Asset name.** `--asset-name <name>` (or `ACCUKNOX_ASSET_NAME`) sets the asset the SBOM is filed under inside the project, so several SBOMs (for example `payments-api` and `web-ui`) show up as separate assets of one `--project-name`. It names the SBOM's root component (CycloneDX `metadata.component`, SPDX: the package the document describes); without it the root is the scanned path or image. It works on `scan container --generate-sbom` and on `pipeline --scans ...,sbom`, where it applies to the sbom scan only:
+
+```bash
+accuknox-aspm-scanner pipeline --scans sbom --project-name shop --asset-name payments-api
+```
+
 SBOM Phase-1 capabilities:
 
 | Capability | CLI command | Upload `data_type` |

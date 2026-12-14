@@ -25,6 +25,7 @@ from aspm_cli.utils.sbom import (
     derive_sbom_classifier,
     enrich_sbom_payload,
     is_sbom_payload_empty,
+    resolve_asset_name,
     resolve_project_name,
 )
 from aspm_cli.utils.spinner import Spinner
@@ -102,6 +103,7 @@ def run_scan(args, accuknox_config: dict, softfail: bool, skip_upload: bool) -> 
                     getattr(args, "command", "") or "",
                     accuknox_config.get("accuknox_project_name"),
                     project_classifier,
+                    resolve_asset_name(getattr(args, "asset_name", None)),
                 )
                 with open(result_file, "w", encoding="utf-8") as handle:
                     json.dump(data, handle, indent=2)
