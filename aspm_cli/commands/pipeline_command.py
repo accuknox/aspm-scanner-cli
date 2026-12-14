@@ -39,6 +39,7 @@ SCAN_BUILDERS = {
     "sbom": (
         "CONTAINER",
         lambda a: ["--command", a.sbom_command, "--generate-sbom", "--sbom-format", a.sbom_format]
+        + (["--asset-name", a.asset_name] if a.asset_name else [])
         + (["--sbom-author", a.sbom_author] if a.sbom_author else [])
         + (["--sbom-version", str(a.sbom_version)] if a.sbom_version else [])
         + [x for path in (a.sbom_vex or []) for x in ("--sbom-vex", path)]
@@ -72,6 +73,12 @@ class PipelineCommand(BaseCommand):
         parser.add_argument("--token", help="The token for authenticating with the Control Panel.")
         parser.add_argument("--tenant", help="Tenant ID [Optional]")
         parser.add_argument("--project-name", dest="project_name", help="Project name - required for the sbom scan")
+        parser.add_argument(
+            "--asset-name",
+            dest="asset_name",
+            help="Asset the SBOM is filed under inside --project-name (sbom scan only; default: the scanned path or "
+            "image). Also ACCUKNOX_ASSET_NAME.",
+        )
         parser.add_argument("--softfail", action="store_true", help="Do not fail the build on findings or a policy failure")
         parser.add_argument("--skip-upload", action="store_true", help="Run the scans without uploading (no quality gate)")
         parser.add_argument("--keep-results", action="store_true", help="Keep the result files after completion")
@@ -146,6 +153,10 @@ class PipelineCommand(BaseCommand):
             raise GateConfigError(f"{', '.join(ai_options)} only apply with --ai-analysis.")
         if args.ai_analysis and not any(scan in AI_SCANS for scan in scans):
             logger.warning(f"--ai-analysis has no effect: none of the selected scans support it ({', '.join(AI_SCANS)}).")
+        if args.asset_name is not None and not args.asset_name.strip():
+            raise GateConfigError("--asset-name must not be empty.")
+        if (args.asset_name or os.getenv("ACCUKNOX_ASSET_NAME")) and "sbom" not in scans:
+            logger.warning("--asset-name only applies to the sbom scan, which is not selected; ignoring it.")
         if "sq-sast" in scans and not args.sq_sast_command:
             raise GateConfigError("--sq-sast-command is required for the sq-sast scan.")
 

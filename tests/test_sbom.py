@@ -7,6 +7,8 @@ from aspm_cli.tool.download import SYFT_VERSION, syft_release_asset
 from aspm_cli.utils.config import ConfigValidator
 from aspm_cli.utils.sbom import (
     append_sbom_scanner_flags,
+    apply_asset_name,
+    resolve_asset_name,
     derive_sbom_classifier,
     enrich_sbom_payload,
     is_sbom_payload_empty,
@@ -92,6 +94,41 @@ class TestSbomHelpers(unittest.TestCase):
         self.assertEqual(data["project_name"], "my-app")
         self.assertEqual(data["project_classifier"], "application")
         self.assertNotIn("group", data["metadata"]["component"])
+
+    def test_asset_name_renames_the_cyclonedx_root_component(self):
+        data = {"metadata": {"component": {"type": "application", "bom-ref": "r", "name": "repo/src"}}}
+        enrich_sbom_payload(data, "filesystem .", "my-app", "application", "payments-api")
+        self.assertEqual(data["metadata"]["component"]["name"], "payments-api")
+        self.assertEqual(data["metadata"]["component"]["bom-ref"], "r")
+        self.assertEqual(data["project_name"], "my-app")
+
+    def test_asset_name_creates_a_root_component_when_missing(self):
+        data = {"components": []}
+        apply_asset_name(data, "payments-api")
+        self.assertEqual(data["metadata"]["component"]["name"], "payments-api")
+
+    def test_asset_name_renames_the_spdx_described_package(self):
+        data = {
+            "spdxVersion": "SPDX-2.3", "name": "x",
+            "packages": [{"SPDXID": "SPDXRef-root", "name": "repo"}, {"SPDXID": "SPDXRef-a", "name": "zlib"}],
+            "relationships": [{"spdxElementId": "SPDXRef-DOCUMENT", "relationshipType": "DESCRIBES", "relatedSpdxElement": "SPDXRef-root"}],
+        }
+        enrich_sbom_payload(data, "filesystem .", "my-app", "application", "payments-api")
+        self.assertEqual(data["packages"][0]["name"], "payments-api")
+        self.assertEqual(data["packages"][1]["name"], "zlib")
+        self.assertEqual(data["name"], "payments-api")
+
+    def test_no_asset_name_leaves_the_default(self):
+        data = {"metadata": {"component": {"name": "repo"}}}
+        apply_asset_name(data, None)
+        self.assertEqual(data["metadata"]["component"]["name"], "repo")
+
+    def test_resolve_asset_name_flag_then_env(self):
+        with patch.dict(os.environ, {"ACCUKNOX_ASSET_NAME": " from-env "}):
+            self.assertEqual(resolve_asset_name("flag"), "flag")
+            self.assertEqual(resolve_asset_name(None), "from-env")
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertIsNone(resolve_asset_name("  "))
 
     def test_sanitize_scanner_branding_from_bom(self):
         data = {

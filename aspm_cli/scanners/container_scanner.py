@@ -82,6 +82,14 @@ class ContainerScanner(BaseScanner):
             ),
         )
         parser.add_argument(
+            "--asset-name",
+            dest="asset_name",
+            help=(
+                "SBOM only: name of the asset this SBOM is filed under in the project (the SBOM's root "
+                "component). Default: the scanned path / image. Also ACCUKNOX_ASSET_NAME"
+            ),
+        )
+        parser.add_argument(
             "--no-syft-merge",
             action="store_true",
             help="Filesystem SBOM only: do not merge Syft's inventory into the SBOM (Trivy only)",
