@@ -102,16 +102,22 @@ def test_no_command_means_fetch_only(monkeypatch):
     assert s.skip_sonar_scan is True
 
 
-def _fake_fetcher(monkeypatch, result):
-    """Install a stand-in accuknox_sq_sast whose fetch_main_branch returns or raises `result`."""
+def _fake_fetcher(monkeypatch, result, branches=None):
+    """Install a stand-in accuknox_sq_sast whose fetch_branch returns or raises `result`."""
     captured = {}
+    if branches is None:
+        branches = [{"name": "main", "isMain": True}]
 
     class Fetcher:
         def __init__(self, **kw):
             captured.update(kw)
 
-        async def fetch_main_branch(self, key):
+        async def list_branches(self, key):
             captured["key"] = key
+            return branches
+
+        async def fetch_branch(self, key, branch):
+            captured["branch"] = branch
             if isinstance(result, Exception):
                 raise result
             return result
@@ -167,3 +173,19 @@ def test_warns_when_accuknox_cannot_link_the_git_host(monkeypatch, repo_url, war
                             error=lambda *a: None, debug=lambda *a: None)))
     SQSASTScanner(True, "", repo_url=repo_url, project="https://sonar.example.com/dashboard?id=P1").run()
     assert any("doesn't support git host" in m for m in messages) == warns
+
+
+def test_fetches_the_branch_sonarqube_marks_main_not_the_first_listed(monkeypatch):
+    monkeypatch.setenv("SONAR_TOKEN", "squ_x")
+    branches = [{"name": "develop", "isMain": False}, {"name": "master", "isMain": True}]
+    captured = _fake_fetcher(monkeypatch, "SQ-x.json", branches=branches)
+    s = SQSASTScanner(True, "", project="https://sonar.example.com/dashboard?id=P1")
+    assert s._run_ak_scan() == "SQ-x.json"
+    assert captured["branch"] == "master"
+
+
+def test_no_main_branch_uploads_nothing(monkeypatch):
+    monkeypatch.setenv("SONAR_TOKEN", "squ_x")
+    _fake_fetcher(monkeypatch, "SQ-x.json", branches=[{"name": "develop", "isMain": False}])
+    s = SQSASTScanner(True, "", project="https://sonar.example.com/dashboard?id=P1")
+    assert s.run() == (1, None)

@@ -134,7 +134,7 @@ class SQSASTScanner:
                 report_path=""
             )
             try:
-                return asyncio.run(fetcher.fetch_main_branch(self.sonar_project_key))
+                return asyncio.run(self._fetch_main_branch(fetcher))
             except RuntimeError as e:
                 # Raised, with no file saved, when any finding could not be fetched.
                 # Returning no file means nothing is uploaded.
@@ -145,6 +145,19 @@ class SQSASTScanner:
         except Exception as e:
             Logger.get_logger().error(f"Error during AccuKnox SQ Fetcher: {e}")
             raise
+
+    async def _fetch_main_branch(self, fetcher):
+        """
+        Fetch only the SonarQube project's main branch.
+
+        AccuKnox compares each upload with the project's previous upload whatever its
+        branch, so uploading other branches would mark main's findings as fixed.
+        """
+        branches = await fetcher.list_branches(self.sonar_project_key)
+        for branch in branches:
+            if branch["isMain"]:
+                return await fetcher.fetch_branch(self.sonar_project_key, branch["name"])
+        raise RuntimeError(f"SonarQube reports no main branch for {self.sonar_project_key}")
 
     def _warn_if_host_not_linked(self):
         """Warn when AccuKnox will skip findings because it can't link to this git host."""
