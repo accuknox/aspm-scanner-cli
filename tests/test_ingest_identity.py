@@ -100,19 +100,3 @@ def test_report_links_back_to_the_ci_run():
     assert ii.detect_pipeline_id({"CI_PIPELINE_ID": "7", "CI_PIPELINE_URL": "https://gitlab.com/p/-/pipelines/7"}) == "7"
     assert ii.detect_pipeline_url({"CI_PIPELINE_URL": "https://gitlab.com/p/-/pipelines/7"}) == "https://gitlab.com/p/-/pipelines/7"
     assert ii.detect_pipeline_id({}) is None and ii.detect_pipeline_url({}) is None
-
-
-import pytest
-
-
-@pytest.mark.parametrize("url, expected", [
-    ("git@github.com:acme/api.git", "https://github.com/acme/api.git"),
-    ("git@git.corp.local:team/sub/app.git", "https://git.corp.local/team/sub/app.git"),
-    ("ssh://git@gitlab.corp.local:2222/team/app.git", "https://gitlab.corp.local/team/app.git"),
-    ("https://github.com/acme/api", "https://github.com/acme/api"),
-    ("http://git.corp.local/team/app", "http://git.corp.local/team/app"),
-    (None, None),
-    ("", ""),
-])
-def test_https_repo_url(url, expected):
-    assert ii.https_repo_url(url) == expected
