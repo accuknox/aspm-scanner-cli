@@ -125,8 +125,9 @@ class SecretScanner:
         Logger.get_logger().info(f"Secrets found: {found}")
         if args[0] == "filesystem":
             Logger.get_logger().warning(
-                "AccuKnox cannot show TruffleHog filesystem results yet. To scan files, use the gitleaks engine "
-                "with the command 'detect --source . --no-git'."
+                "AccuKnox cannot import TruffleHog filesystem results yet: the upload is accepted, but AccuKnox "
+                "fails to process it, so these secrets will not appear there, and a quality gate on this scan ends "
+                "in an error. To scan files, use the gitleaks engine with the command 'detect --source . --no-git'."
             )
         return max(result.returncode, 1), self.result_file  # negative when the scanner was killed
 

@@ -851,9 +851,11 @@ accuknox-aspm-scanner pipeline --scans sast,sca,secret,iac,sbom --quality-gate
   `--secret-engine`, `--iac-command` (`-d .`), `--sbom-command` (`filesystem .`), `--ml-command`
   (`scan -p . -r json`), `--sq-sast-command`, `--container-mode`.
 - `--secret-command` defaults to TruffleHog git mode, `git file://.` (the checked-out commits), and to
-  `filesystem .` outside a git checkout. AccuKnox cannot yet import TruffleHog `filesystem` results, and in CI
-  filesystem mode also reports the token `actions/checkout` stores in `.git/config`. With
-  `--secret-engine gitleaks` the default is `detect --source .`.
+  `filesystem .` outside a git checkout, with a warning. AccuKnox cannot yet import TruffleHog `filesystem`
+  results: the upload is accepted but fails to process, so the secrets do not appear and a quality gate on the
+  scan ends in an error. In CI, filesystem mode also reports the token `actions/checkout` stores in
+  `.git/config`. To scan files outside a git checkout, use `--secret-engine gitleaks --secret-command
+  "detect --source . --no-git"`. With `--secret-engine gitleaks` the default is `detect --source .`.
 - `ml` scans model files (`.pkl .pt .pth .h5 .keras .pb .ckpt .npy`). The quality gate does not cover it: its
   result is uploaded outside the gate run, and model issues fail the build unless `--softfail`. In container
   mode the scanner image is pulled only when model files are found.

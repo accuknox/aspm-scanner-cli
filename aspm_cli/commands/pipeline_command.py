@@ -68,7 +68,11 @@ def default_secret_command(args) -> str:
         return GITLEAKS_DEFAULT_COMMAND
     if GitInfo.get_root():
         return "git file://."
-    Logger.get_logger().info("Not a git checkout: the secret scan uses TruffleHog filesystem mode.")
+    Logger.get_logger().warning(
+        "Not a git checkout: the secret scan uses TruffleHog filesystem mode, whose results AccuKnox cannot import "
+        "yet. To scan these files for AccuKnox, use --secret-engine gitleaks --secret-command "
+        "\"detect --source . --no-git\"."
+    )
     return "filesystem ."
 
 
