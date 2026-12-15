@@ -717,19 +717,51 @@ accuknox-aspm-scanner scan dast --dast-plan ./plan.yaml --container-mode
 
 Use for SonarQube-based SAST plus result fetch.
 
-Required:
+Required: one of
 
-- `--command`
+- `--project` — SonarQube project key or project URL; fetches existing results without running a SonarQube scan
+- `--command` — runs `sonar-scanner` with these arguments, then fetches the results
 
 Flags used after `sq-sast`:
 
+- `--project`
+- `--command`
 - `--skip-sonar-scan`
 - `--container-mode`
 - `--severity` — Comma-separated severities that fail the scan. Matches SonarQube issue severity (`INFO,MINOR,MAJOR,CRITICAL,BLOCKER`) and hotspot `vulnerabilityProbability` (`LOW,MEDIUM,HIGH`). Defaults to all.
-- `--repo-url`
+- `--repo-url` — AccuKnox needs it to import SonarQube results
 - `--branch`
 - `--commit-sha`
 - `--pipeline-url`
+
+Fetch results for an existing SonarQube project. Only the project URL and a token are needed:
+
+```bash
+export SONAR_TOKEN=<TOKEN>
+accuknox-aspm-scanner scan sq-sast --project "https://<sonarqube>/dashboard?id=<PROJECT_KEY>"
+```
+
+With a bare project key, also set the server URL:
+
+```bash
+export SONAR_TOKEN=<TOKEN> SONAR_HOST_URL=https://<sonarqube>
+accuknox-aspm-scanner scan sq-sast --project <PROJECT_KEY>
+```
+
+| Value | Taken from, first match wins |
+| --- | --- |
+| Project key | `--project`, `-Dsonar.projectKey` |
+| Server URL | `--project` URL, `-Dsonar.host.url`, `SONAR_HOST_URL`, `SQ_URL` |
+| Token | `-Dsonar.token`, `SONAR_TOKEN`, `SQ_AUTH_TOKEN` |
+| Organization (SonarCloud) | `organization` in the `--project` URL, `-Dsonar.organization`, `SONAR_ORGANIZATION`, `SQ_ORG` |
+
+Results come from the SonarQube project's **main branch**.
+
+An SSH repository URL (`git@host:org/repo.git`) is sent as `https://host/org/repo.git`, because AccuKnox can't import SonarQube results with an SSH URL. AccuKnox currently links findings only for git hosts named `github…`, `gitlab…` or `bitbucket…`. For any other host it doesn't import findings that have a file location, and the CLI logs a warning.
+
+Nothing is uploaded unless every issue and hotspot was fetched, because AccuKnox treats a finding missing from an upload as fixed. In that case the reason is logged, AccuKnox keeps the last complete results, and the run fails. With `--softfail` it passes with a warning instead; nothing is uploaded either way. Examples: a page of results failed, more than 10,000 issues or hotspots, or results changed during the fetch. If only extra details are missing (a description or a code snippet), the results are uploaded with a warning.
+
+When `sq-sast` also runs the SonarQube scan (`--command` without `--skip-sonar-scan`), it waits up to 10 minutes for SonarQube to finish processing the analysis before fetching, so the results are from this scan. If SonarQube reports that processing failed, or it takes longer, nothing is uploaded and the run fails (or passes with a warning under `--softfail`).
 
 Typical `--command` value:
 
@@ -750,10 +782,6 @@ accuknox-aspm-scanner scan --skip-upload --keep-results sq-sast \
   --command "-Dsonar.projectKey=<PROJECT_KEY> -Dsonar.host.url=<HOST_URL> -Dsonar.token=<TOKEN> -Dsonar.organization=<ORG_ID>" \
   --severity "CRITICAL,BLOCKER,HIGH"
 ```
-
-Important note:
-
-- Even with `--skip-sonar-scan`, `--command` is still required by the current parser
 
 Container mode with AccuKnox upload:
 

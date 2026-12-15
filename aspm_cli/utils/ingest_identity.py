@@ -47,6 +47,27 @@ def _clean_repo_url(url: str) -> str:
     return value if "." in host and len(segments) >= 2 else ""
 
 
+def https_repo_url(url: str | None) -> str | None:
+    """An SSH remote (git@host:org/repo.git, ssh://git@host/org/repo.git) as https://host/org/repo.git.
+
+    The backend's SonarQube parser reads the host from an http(s) URL and fails the whole
+    import on an SSH one. Anything else is returned unchanged.
+    """
+    value = (url or "").strip()
+    if not value:
+        return url
+    if value.startswith("ssh://"):
+        parts = urlsplit(value)
+        # The SSH port is not the HTTPS port, so it is dropped.
+        return f"https://{parts.hostname}{parts.path}" if parts.hostname else url
+    if "://" in value:
+        return value
+    scp = _SCP_LIKE.match(value)
+    if scp:
+        return f"https://{scp.group('host')}/{scp.group('path').lstrip('/')}"
+    return value
+
+
 def derive_repository(repo_url: str) -> str:
     """``owner/name`` (nested groups kept) of a repository URL, '' when it cannot be derived.
 

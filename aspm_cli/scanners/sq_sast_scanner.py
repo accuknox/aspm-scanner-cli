@@ -12,10 +12,18 @@ class SQSASTScanner(BaseScanner):
     def add_arguments(self, parser: argparse.ArgumentParser):
         parser.add_argument('--skip-sonar-scan', action='store_true', help="Skip the SonarQube scan")
         parser.add_argument(
+            "--project",
+            help=(
+                "SonarQube project key or project URL (e.g. https://<sonarqube>/dashboard?id=<KEY>) "
+                "to fetch results for. The token comes from SONAR_TOKEN; with a bare key, the server URL "
+                "comes from SONAR_HOST_URL. Without --command the SonarQube scan is skipped."
+            ),
+        )
+        parser.add_argument(
             "--command",
             type=str,
-            required=True,
-            help="Arguments to pass to the SQ scanner (e.g., '-Dsonar.projectKey='<PROJECT KEY>' -Dsonar.host.url=<HOST URL> -Dsonar.token=<TOKEN> -Dsonar.organization=<ORG ID>')"
+            default="",
+            help="Arguments to pass to the SQ scanner (e.g., '-Dsonar.projectKey='<PROJECT KEY>' -Dsonar.host.url=<HOST URL> -Dsonar.token=<TOKEN> -Dsonar.organization=<ORG ID>'). Optional with --project."
         )
         parser.add_argument(
             "--container-mode",
@@ -40,13 +48,13 @@ class SQSASTScanner(BaseScanner):
         validator.validate_sq_sast_scan(
             args.skip_sonar_scan, args.command, args.container_mode,
             args.repo_url, args.branch, args.commit_sha, args.pipeline_url,
-            args.severity,
+            args.severity, project=args.project,
         )
 
     def run_scan(self, args: argparse.Namespace) -> tuple[int, str]:
         scanner = OriginalSQSASTScanner(
             args.skip_sonar_scan, args.command, args.container_mode,
             args.repo_url, args.branch, args.commit_sha, args.pipeline_url,
-            severity=args.severity,
+            severity=args.severity, project=args.project,
         )
         return scanner.run()
