@@ -62,7 +62,10 @@ class TestIncludeInference(unittest.TestCase):
         write(self.root, "src/main.cpp", '#include <stdio.h>\n#include <vector>\n#include "util/helper.h"\n#include <sys/types.h>\n')
         write(self.root, "src/util/helper.h", "")
         result = CppInferrer().infer(self.root)
-        self.assertEqual(result.deps, [])
+        # std / POSIX headers are never *third-party* packages: they only surface as platform-family components
+        self.assertEqual({d.kind for d in result.deps}, {"platform"})
+        self.assertEqual({d.name for d in result.deps}, {"c-standard-library", "cpp-standard-library", "posix-libc"})
+        self.assertNotIn("helper", {normalize_dep_name(d.name) for d in result.deps})
 
     def test_known_include_becomes_versionless_flagged_component(self):
         write(self.root, "a.cpp", '#include <openssl/ssl.h>\n#include <zlib.h>\n')
@@ -551,3 +554,193 @@ class TestOpencvStyleGaps(unittest.TestCase):
     def test_a_versioned_non_registry_package_is_still_never_looked_up(self):
         from aspm_cli.inference.cpp import _conan_purl
         self.assertEqual(_conan_purl("onnxruntime", "1.17.0"), "pkg:generic/onnxruntime@1.17.0")
+
+
+class TestOsLibrariesAndPlatformSdks(unittest.TestCase):
+    """Found by scanning wxWidgets: OS/desktop libraries were invisible, and a 'gtk/' port directory hid GTK."""
+
+    def infer(self, files):
+        with tempfile.TemporaryDirectory() as tmp:
+            for rel, text in files.items():
+                write(tmp, rel, text)
+            return by_name(infer_dependencies(tmp))
+
+    def test_os_libraries_map_to_components(self):
+        for header, name in (("X11/Xlib.h", "libx11"), ("X11/extensions/Xinerama.h", "libxinerama"), ("X11/xpm.h", "libxpm"),
+                             ("gdk/gdk.h", "gtk"), ("glib.h", "glib"), ("gio/gio.h", "glib"), ("pango/pango.h", "pango"),
+                             ("webkit2/webkit2.h", "webkit2gtk"), ("libnotify/notify.h", "libnotify"),
+                             ("libsecret/secret.h", "libsecret"), ("xkbcommon/xkbcommon.h", "xkbcommon"),
+                             ("wayland-egl.h", "wayland"), ("cairo-xlib.h", "cairo"), ("SDL3/SDL.h", "sdl"),
+                             ("mspack.h", "libmspack"), ("QtWidgets/QApplication", "qt"), ("QApplication", "qt")):
+            self.assertEqual(package_for_header(header), name, header)
+            self.assertFalse(is_system_header(header), header)
+
+    def test_platform_sdk_headers_are_not_dependencies(self):
+        for header in ("shlwapi.h", "ole2.h", "d2d1.h", "wininet.h", "CoreFoundation/CoreFoundation.h", "IOKit/IOKitLib.h",
+                       "AppKit/AppKit.h", "Carbon/Carbon.h", "WebKit/WebKit.h",
+                       "TargetConditionals.h", "cxxabi.h", "vector", "string"):
+            self.assertTrue(is_system_header(header), header)
+
+    def test_directory_named_like_an_os_library_does_not_hide_it(self):
+        found = self.infer({
+            "include/wx/gtk/window.h": '#include <gtk/gtk.h>\n#include <X11/Xlib.h>\n',
+            "src/x11/app.cpp": '#include <X11/Xlib.h>\n',
+            "src/gtk/app.cpp": '#include <gtk/gtk.h>\n',
+        })
+        self.assertIn("gtk", found)
+        self.assertIn("libx11", found)
+
+    def test_a_repo_that_ships_the_real_headers_is_still_first_party(self):
+        found = self.infer({"gtk/gtk.h": "", "src/a.c": "#include <gtk/gtk.h>\n"})
+        self.assertNotIn("gtk", found)
+
+    def test_unknown_pkg_config_modules_are_listed_with_their_constraint(self):
+        found = self.infer({
+            "configure.ac": "PKG_CHECK_MODULES(FOO, [libfrobnicate-2 >= 1.4 libother], [x=1])\n"
+                            "PKG_CHECK_MODULES(VAR, [$dynamic >= 1.3.1])\n",
+            "src/a.c": "",
+        })
+        self.assertIn("libfrobnicate", found)
+        self.assertEqual(found["libfrobnicate"].constraint, ">=1.4")
+        self.assertIn("libother", found)
+        self.assertEqual(found["libfrobnicate"].purl, "pkg:generic/libfrobnicate")
+        self.assertFalse(found["libfrobnicate"].lookup_eligible)
+        self.assertNotIn("1.3.1", found)
+
+    def test_cmake_pkg_check_modules_and_unknown_find_package(self):
+        found = self.infer({
+            "CMakeLists.txt": "project(Demo)\nfind_package(PkgConfig)\nfind_package(Threads)\nfind_package(Demo)\n"
+                              "find_package(Frobnicator 2.1 REQUIRED)\npkg_check_modules(SM IMPORTED_TARGET sm>=1.2 libnotify)\n",
+            "src/a.cpp": "",
+        })
+        self.assertIn("frobnicator", found)
+        self.assertEqual(found["frobnicator"].constraint, ">=2.1")
+        self.assertIn("libsm", found)
+        self.assertIn("libnotify", found)
+        for tool in ("pkgconfig", "threads", "demo"):
+            self.assertNotIn(tool, found)
+
+    def test_submodule_and_include_share_one_identity(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            write(tmp, ".gitmodules", '[submodule "src/png"]\n\tpath = src/png\n\turl = https://github.com/acme/libpng.git\n')
+            write(tmp, "src/png/README", "x")
+            write(tmp, "src/a.c", "#include <png.h>\n")
+            found = by_name(infer_dependencies(tmp))
+            self.assertIn("libpng", found)
+            self.assertNotIn("png", found)
+            self.assertEqual(sum(1 for n in found if n in ("png", "libpng")), 1)
+
+    def test_data_file_includes_are_not_counted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            write(tmp, "src/a.cpp", '#include "icon.xpm"\n#include <data.inc>\n')
+            self.assertEqual(infer_dependencies(tmp).unresolved_includes, {})
+
+
+class TestPlatformComponentsAndSdkHeaders(unittest.TestCase):
+    """Standard library / libc / OS SDKs / build tools are reported (one component per family), not dropped."""
+
+    def infer(self, files, **env):
+        old = {k: os.environ.get(k) for k in env}
+        os.environ.update(env)
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                for rel, text in files.items():
+                    write(tmp, rel, text)
+                return by_name(infer_dependencies(tmp))
+        finally:
+            for k, v in old.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+
+    def test_families_are_versionless_flagged_and_never_looked_up(self):
+        found = self.infer({"a.cpp": '#include <iostream>\n#include <stdio.h>\n#include <unistd.h>\n#include <sys/socket.h>\n'
+                                     '#include <windows.h>\n#include <shlwapi.h>\n#include <CoreFoundation/CoreFoundation.h>\n'
+                                     '#include <linux/futex.h>\n#include <immintrin.h>\n#include <jni.h>\n'})
+        self.assertEqual(set(found), {"cpp-standard-library", "c-standard-library", "posix-libc", "windows-sdk", "apple-sdk",
+                                      "linux-kernel-headers", "compiler-runtime", "android-ndk"})
+        dep = found["posix-libc"]
+        self.assertIsNone(dep.version)
+        self.assertFalse(dep.lookup_eligible)
+        self.assertEqual(dep.purl, "pkg:generic/posix-libc")
+        comp = dep.to_component()
+        props = {p["name"]: p["value"] for p in comp["properties"]}
+        self.assertEqual(props["accuknox:inferred"], "platform")
+        self.assertEqual(props["accuknox:category"], "platform-sdk")
+        self.assertIn("unistd.h", props["accuknox:evidence"])
+        self.assertTrue(comp["description"])
+        self.assertEqual({"language-runtime"}, {
+            {p["name"]: p["value"] for p in found[n].to_component()["properties"]}["accuknox:category"]
+            for n in ("cpp-standard-library", "c-standard-library")})
+
+    def test_language_standard_is_recorded_as_constraint(self):
+        found = self.infer({"CMakeLists.txt": "set(CMAKE_CXX_STANDARD 17)\n", "a.cpp": "#include <vector>\n"})
+        self.assertEqual(found["cpp-standard-library"].constraint, "C++17")
+
+    def test_first_party_header_with_a_system_name_is_not_a_platform_hit(self):
+        found = self.infer({"include/types.h": "", "a.cpp": '#include "types.h"\n#include "stat.h"\n', "stat.h": ""})
+        self.assertEqual(found, {})
+
+    def test_autoconf_probe_header_is_not_a_dependency(self):
+        self.assertEqual(self.infer({"a.c": "#include <ac_nonexistent.h>\n"}), {})
+
+    def test_platform_components_can_be_switched_off(self):
+        self.assertEqual(self.infer({"a.cpp": "#include <vector>\n#include <unistd.h>\n"}, ACCUKNOX_INFER_PLATFORM="off"), {})
+
+    def test_build_files_name_libc_windows_apple_and_tools(self):
+        found = self.infer({"CMakeLists.txt": "find_package(Threads REQUIRED)\nfind_package(Doxygen)\nfind_package(Gettext)\n",
+                            "configure.ac":
+                            "AC_CHECK_LIB([dl], [dlopen])\nAC_CHECK_LIB([ole32], [CoInitialize])\nAC_CHECK_LIB(iokit, f)\n"})
+        self.assertEqual({"posix-libc", "windows-sdk", "apple-sdk", "doxygen", "gettext"}, set(found))
+        self.assertEqual(found["doxygen"].category, "build-tool")
+        self.assertEqual(found["doxygen"].kind, "platform")
+        self.assertIn("links:", found["posix-libc"].evidence[0])
+
+    def test_ac_check_lib_names_a_real_library(self):
+        found = self.infer({"a.c": "int main(){}\n", "configure.ac": "AC_CHECK_LIB([jbig], [jbg_dec_init], [have=1])\nAC_CHECK_LIB(gif, DGifOpen)\n"
+                                            "AC_SEARCH_LIBS(readline, [readline edit])\nAC_CHECK_LIB([m], [pow])\n"})
+        self.assertEqual(set(found), {"jbig", "giflib", "readline", "posix-libc", "libedit"})
+        self.assertEqual(found["jbig"].purl, "pkg:conan/jbig")
+
+    def test_sdks_without_a_registry_entry_are_named_from_their_headers(self):
+        found = self.infer({"a.cpp": '#include "include/cef_app.h"\n#include "include/cef_browser.h"\n#include <WebView2.h>\n'
+                                     '#include <WebView2EnvironmentOptions.h>\n#include <gif_lib.h>\n#include <jbig.h>\n'
+                                     '#include <GL/gl.h>\n#include <alsa/asoundlib.h>\n#include <Python.h>\n',
+                            "include/readme.txt": ""})
+        self.assertEqual({"cef", "webview2", "giflib", "jbig", "opengl", "libalsa", "python"}, set(found))
+        self.assertEqual(found["cef"].purl, "pkg:generic/cef")  # not on Conan Center: never looked up
+        self.assertEqual(found["giflib"].purl, "pkg:conan/giflib")
+
+    def test_unmapped_header_under_a_generic_directory_is_still_reported_unresolved(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            write(tmp, "include/own.h", "")
+            write(tmp, "a.cpp", '#include "include/mystery_sdk.h"\n#include "include/own.h"\n')
+            result = infer_dependencies(tmp)
+        self.assertIn("include/mystery_sdk.h", result.unresolved_includes)
+        self.assertNotIn("include/own.h", result.unresolved_includes)
+
+    def test_api_compat_macro_in_a_comment_is_not_a_version(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            write(tmp, "jpeg/jpeglib.h", "#define JPEG_LIB_VERSION  100 /* Compatibility version 10.0 */\n")
+            self.assertIsNone(sniff_vendored_version(os.path.join(tmp, "jpeg"), "jpeg"))
+
+    def test_qt_headers_are_not_the_cpp_standard_library(self):
+        found = self.infer({"a.cpp": "#include <QtGlobal>\n#include <QApplication>\n#include <vector>\n"})
+        self.assertEqual(set(found), {"qt", "cpp-standard-library"})
+        self.assertNotIn("QtGlobal", found["cpp-standard-library"].evidence[0])
+
+    def test_cef_helper_subdirectories_are_cef(self):
+        found = self.infer({"a.cpp": '#include "include/wrapper/cef_helpers.h"\n#include "include/base/cef_lock.h"\n'})
+        self.assertEqual(set(found), {"cef"})
+
+    def test_vendored_tree_named_by_its_own_build_files_wins_over_the_repo_name(self):
+        # a submodule called libjpeg-turbo whose configure.ac says AC_INIT([libjpeg]) is IJG libjpeg, not libjpeg-turbo
+        with tempfile.TemporaryDirectory() as tmp:
+            write(tmp, ".gitmodules", '[submodule "src/jpeg"]\n\tpath = src/jpeg\n\turl = https://github.com/acme/libjpeg-turbo.git\n')
+            write(tmp, "src/jpeg/configure.ac", "AC_INIT([libjpeg], [10.0.0])\n")
+            write(tmp, "a.cpp", "int main(){}\n")
+            deps = by_name(infer_dependencies(tmp))
+        self.assertIn("libjpeg", deps)
+        self.assertNotIn("libjpeg-turbo", deps)
+        self.assertEqual(deps["libjpeg"].version, "10.0.0")

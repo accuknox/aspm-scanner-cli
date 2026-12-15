@@ -46,6 +46,40 @@ def resolve_project_name(cli_value: Optional[str] = None) -> Optional[str]:
     return None
 
 
+def resolve_asset_name(cli_value: Optional[str] = None) -> Optional[str]:
+    """Resolve the asset name: CLI -> ACCUKNOX_ASSET_NAME. Blank values count as not given."""
+    value = (cli_value or os.environ.get("ACCUKNOX_ASSET_NAME") or "").strip()
+    return value or None
+
+
+def apply_asset_name(data: Dict[str, Any], asset_name: Optional[str]) -> None:
+    """Name the SBOM's root component ``asset_name``.
+
+    The platform files an SBOM under its project by the root component (CycloneDX ``metadata.component``,
+    SPDX: the package the document DESCRIBES), so this is what makes the SBOM show up as that asset.
+    """
+    if not asset_name:
+        return
+    if "spdxVersion" in data:
+        data["name"] = asset_name
+        root_id = next(
+            (r.get("relatedSpdxElement") for r in data.get("relationships") or []
+             if r.get("relationshipType") == "DESCRIBES" and r.get("spdxElementId") == "SPDXRef-DOCUMENT"),
+            None,
+        )
+        for pkg in data.get("packages") or []:
+            if isinstance(pkg, dict) and root_id and pkg.get("SPDXID") == root_id:
+                pkg["name"] = asset_name
+                return
+        return
+    metadata = data.setdefault("metadata", {})
+    component = metadata.get("component")
+    if isinstance(component, dict):
+        component["name"] = asset_name
+    else:
+        metadata["component"] = {"type": "application", "bom-ref": f"asset:{asset_name}", "name": asset_name}
+
+
 def scan_target_from_command(command: str) -> Optional[str]:
     """Return the scan target path argument after the subcommand, if present."""
     if not command:
@@ -178,6 +212,7 @@ def enrich_sbom_payload(
     command: str,
     project_name: Optional[str],
     project_classifier: str,
+    asset_name: Optional[str] = None,
 ) -> None:
     """Apply AccuKnox SBOM fields, human-readable paths, and branding sanitization."""
     if "spdxVersion" in data:
@@ -192,12 +227,14 @@ def enrich_sbom_payload(
                 f"Organization: {ACCUKNOX_SCANNER_VENDOR}",
                 f"Tool: {ACCUKNOX_SCANNER_TOOL_NAME}",
             ]
+        apply_asset_name(data, asset_name)
         return
     if project_name:
         data["project_name"] = project_name
     data["project_classifier"] = project_classifier
     apply_filesystem_component_display_name(data, command)
     sanitize_scanner_branding_from_bom(data)
+    apply_asset_name(data, asset_name)
 
 
 def validate_sbom_command(command: str) -> None:
