@@ -1,3 +1,22 @@
+aspm-scanner-cli (0.17.3) unstable; urgency=medium
+
+  * Gitleaks secret findings go to one asset per repository and branch instead of the shared
+    "sarif_scan" asset; a secret scan that fails is no longer reported as clean; Gitleaks can read a
+    checkout owned by another user (CI container jobs) for that scan only (#88)
+  * SonarQube SAST fetches by project key or URL, main branch only, no partial uploads (#89)
+  * Includes the 0.17.2 changes from release/0.17
+  * Align CLI, wheel, and package version metadata to 0.17.3
+
+ -- AccuKnox <accuknox@accuknox.com>  Tue, 15 Dec 2026 18:00:00 +0530
+
+aspm-scanner-cli (0.17.2) unstable; urgency=medium
+
+  * Pre-release (not Latest): C/C++ platform, toolchain and SDK components in source inference;
+    SBOM --asset-name; vendored Perl and Python packages and component version fixes (#90)
+  * Align CLI, wheel, and package version metadata to 0.17.2
+
+ -- AccuKnox <accuknox@accuknox.com>  Tue, 15 Dec 2026 15:00:00 +0530
+
 aspm-scanner-cli (0.17.0) unstable; urgency=medium
 
   * Release 0.17.0 (first final release since 0.15.1; includes the 0.16.x line)

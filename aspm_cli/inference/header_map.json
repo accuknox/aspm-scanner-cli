@@ -1,5 +1,5 @@
 {
-  "_comment": "Header -> package map for C/C++ include inference. 'headers' entries ending in '/' match a directory prefix; others match the exact include path. 'conan' is the Conan Center recipe name (used for the purl / synthetic conan.lock), 'vcpkg' the vcpkg port name, 'aliases' other names seen in CMake find_package()/FetchContent. 'registry': false marks a package that is not on Conan Center: its purl is pkg:generic so it is listed but never looked up.",
+  "_comment": "Header -> package map for C/C++ include inference. 'headers' entries ending in '/' match a directory prefix; others match the exact include path. 'conan' is the Conan Center recipe name (used for the purl / synthetic conan.lock), 'vcpkg' the vcpkg port name, 'aliases' other names seen in CMake find_package()/FetchContent. 'registry': false marks a package that is not on Conan Center: its purl is pkg:generic so it is listed but never looked up. 'system': true marks an operating-system / desktop-platform library (X11, GTK, glib ...): a repository directory that merely shares its name (a 'gtk/' port directory) does not make it first-party. Qt is matched by the QtXxx/ prefix and Q[A-Z]* class-name includes in cpp.py.",
   "packages": {
     "zlib": {
       "conan": "zlib",
@@ -273,12 +273,15 @@
         "SDL2/",
         "SDL/",
         "SDL.h",
-        "SDL_*"
+        "SDL_*",
+        "SDL3/"
       ],
       "aliases": [
         "SDL2",
         "sdl",
-        "sdl2"
+        "sdl2",
+        "SDL3",
+        "sdl3"
       ]
     },
     "glfw": {
@@ -820,9 +823,14 @@
       "vcpkg": "cairo",
       "headers": [
         "cairo.h",
-        "cairo/"
+        "cairo/",
+        "cairo-*"
       ],
-      "aliases": []
+      "aliases": [
+        "Cairo",
+        "cairo-xlib",
+        "cairo-gobject"
+      ]
     },
     "libsamplerate": {
       "conan": "libsamplerate",
@@ -943,14 +951,32 @@
       "conan": "gtk",
       "vcpkg": null,
       "headers": [
-        "gtk/"
+        "gtk/",
+        "gdk/",
+        "gdkconfig.h"
       ],
       "aliases": [
         "GTK",
         "gtk3",
-        "gtk+-3.0"
+        "gtk+-3.0",
+        "gtk+-2.0",
+        "gtk+-2",
+        "gtk2",
+        "gtk4",
+        "gtk+-unix-print-2.0",
+        "gtk+-unix-print-3.0",
+        "gtk+-x11-3.0",
+        "gdk-3.0",
+        "gdk-x11-3.0",
+        "gdk-2.0",
+        "GTKPRINT",
+        "GTK2",
+        "GTK3",
+        "GTK4",
+        "gthread-2.0"
       ],
-      "registry": false
+      "registry": false,
+      "system": true
     },
     "intel-ipp": {
       "conan": "intel-ipp",
@@ -999,6 +1025,583 @@
         "acl"
       ],
       "registry": false
+    },
+    "libx11": {
+      "conan": "libx11",
+      "vcpkg": null,
+      "headers": [
+        "X11/"
+      ],
+      "aliases": [
+        "X11",
+        "x11",
+        "xlib",
+        "libX11"
+      ],
+      "registry": false,
+      "system": true
+    },
+    "libxext": {
+      "conan": "libxext",
+      "vcpkg": null,
+      "headers": [
+        "X11/extensions/"
+      ],
+      "aliases": [
+        "Xext",
+        "xext",
+        "libXext"
+      ],
+      "registry": false,
+      "system": true
+    },
+    "libxinerama": {
+      "conan": "libxinerama",
+      "vcpkg": null,
+      "headers": [
+        "X11/extensions/Xinerama.h"
+      ],
+      "aliases": [
+        "Xinerama",
+        "xinerama"
+      ],
+      "registry": false,
+      "system": true
+    },
+    "libxtst": {
+      "conan": "libxtst",
+      "vcpkg": null,
+      "headers": [
+        "X11/extensions/XTest.h"
+      ],
+      "aliases": [
+        "Xtst",
+        "xtst",
+        "XTEST"
+      ],
+      "registry": false,
+      "system": true
+    },
+    "libxxf86vm": {
+      "conan": "libxxf86vm",
+      "vcpkg": null,
+      "headers": [
+        "X11/extensions/xf86vmode.h"
+      ],
+      "aliases": [
+        "Xxf86vm",
+        "xxf86vm"
+      ],
+      "registry": false,
+      "system": true
+    },
+    "libxpm": {
+      "conan": "libxpm",
+      "vcpkg": null,
+      "headers": [
+        "X11/xpm.h"
+      ],
+      "aliases": [
+        "Xpm",
+        "xpm"
+      ],
+      "registry": false,
+      "system": true
+    },
+    "libsm": {
+      "conan": "libsm",
+      "vcpkg": null,
+      "headers": [
+        "X11/SM/"
+      ],
+      "aliases": [
+        "sm",
+        "SM",
+        "libSM"
+      ],
+      "registry": false,
+      "system": true
+    },
+    "glib": {
+      "conan": "glib",
+      "vcpkg": null,
+      "headers": [
+        "glib.h",
+        "glib/",
+        "glib-object.h",
+        "gobject/",
+        "gmodule.h",
+        "gio/",
+        "gthread.h"
+      ],
+      "aliases": [
+        "glib-2.0",
+        "gio-2.0",
+        "gobject-2.0",
+        "gmodule-2.0",
+        "gthread-2.0",
+        "GLIB",
+        "GLIB2",
+        "gio-unix-2.0"
+      ],
+      "registry": false,
+      "system": true
+    },
+    "pango": {
+      "conan": "pango",
+      "vcpkg": null,
+      "headers": [
+        "pango/"
+      ],
+      "aliases": [
+        "pangoxft",
+        "pangoft2",
+        "pangocairo",
+        "PANGOFT2",
+        "PANGOXFT",
+        "pango-1.0"
+      ],
+      "registry": false,
+      "system": true
+    },
+    "webkit2gtk": {
+      "conan": "webkit2gtk",
+      "vcpkg": null,
+      "headers": [
+        "webkit2/",
+        "webkitdom/",
+        "webkit/webkit.h"
+      ],
+      "aliases": [
+        "WEBKIT",
+        "WEBKIT2",
+        "webkit2gtk",
+        "webkit2gtk-4.0",
+        "webkit2gtk-4.1",
+        "webkit2gtk-web-extension-4.0",
+        "webkit2gtk-web-extension-4.1",
+        "webkitgtk-3.0",
+        "webkit-1.0",
+        "webkit2gtk-5.0"
+      ],
+      "registry": false,
+      "system": true
+    },
+    "libsoup": {
+      "conan": "libsoup",
+      "vcpkg": null,
+      "headers": [
+        "libsoup/"
+      ],
+      "aliases": [
+        "LIBSOUP",
+        "libsoup-2.4",
+        "libsoup-3.0"
+      ],
+      "registry": false,
+      "system": true
+    },
+    "libnotify": {
+      "conan": "libnotify",
+      "vcpkg": null,
+      "headers": [
+        "libnotify/"
+      ],
+      "aliases": [
+        "LIBNOTIFY"
+      ],
+      "registry": false,
+      "system": true
+    },
+    "libsecret": {
+      "conan": "libsecret",
+      "vcpkg": null,
+      "headers": [
+        "libsecret/"
+      ],
+      "aliases": [
+        "libsecret-1",
+        "LIBSECRET"
+      ],
+      "registry": false,
+      "system": true
+    },
+    "xkbcommon": {
+      "conan": "xkbcommon",
+      "vcpkg": null,
+      "headers": [
+        "xkbcommon/"
+      ],
+      "aliases": [
+        "XKBCommon",
+        "xkbcommon"
+      ],
+      "registry": false,
+      "system": true
+    },
+    "wayland": {
+      "conan": "wayland",
+      "vcpkg": null,
+      "headers": [
+        "wayland-*"
+      ],
+      "aliases": [
+        "wayland-client",
+        "wayland-egl",
+        "wayland-cursor",
+        "wayland-server",
+        "wayland-protocols",
+        "WAYLANDEGL",
+        "WAYLAND_CLIENT"
+      ],
+      "registry": false,
+      "system": true
+    },
+    "directfb": {
+      "conan": "directfb",
+      "vcpkg": null,
+      "headers": [
+        "directfb.h",
+        "directfb_version.h",
+        "directfb/"
+      ],
+      "aliases": [
+        "DIRECTFB",
+        "directfb"
+      ],
+      "registry": false,
+      "system": true
+    },
+    "libayatana-appindicator": {
+      "conan": "libayatana-appindicator",
+      "vcpkg": null,
+      "headers": [
+        "libayatana-appindicator/",
+        "libappindicator/",
+        "libindicator/"
+      ],
+      "aliases": [
+        "ayatana-appindicator3-0.1",
+        "appindicator3-0.1",
+        "appindicator",
+        "APPINDICATOR"
+      ],
+      "registry": false,
+      "system": true
+    },
+    "gspell": {
+      "conan": "gspell",
+      "vcpkg": null,
+      "headers": [
+        "gspell-1/",
+        "gspell/"
+      ],
+      "aliases": [
+        "gspell-1",
+        "GSPELL"
+      ],
+      "registry": false,
+      "system": true
+    },
+    "libgnomevfs": {
+      "conan": "libgnomevfs",
+      "vcpkg": null,
+      "headers": [
+        "libgnomevfs/"
+      ],
+      "aliases": [
+        "gnome-vfs-2.0",
+        "GNOMEVFS",
+        "GNOMEVFS2"
+      ],
+      "registry": false,
+      "system": true
+    },
+    "qt": {
+      "conan": "qt",
+      "vcpkg": null,
+      "headers": [],
+      "aliases": [
+        "Qt",
+        "Qt5",
+        "Qt6",
+        "Qt5Core",
+        "Qt5Gui",
+        "Qt5Widgets",
+        "Qt5Test",
+        "Qt6Core",
+        "Qt6Gui",
+        "Qt6Widgets",
+        "Qt6Test",
+        "QT5",
+        "QT6"
+      ],
+      "system": true
+    },
+    "libmspack": {
+      "conan": "libmspack",
+      "vcpkg": null,
+      "headers": [
+        "mspack.h"
+      ],
+      "aliases": [
+        "mspack",
+        "MSPACK"
+      ],
+      "registry": false
+    },
+    "nanosvg": {
+      "conan": "nanosvg",
+      "vcpkg": null,
+      "headers": [
+        "nanosvg/",
+        "nanosvg.h",
+        "nanosvgrast.h"
+      ],
+      "aliases": [
+        "nanosvgrast"
+      ],
+      "registry": false
+    },
+    "cef": {
+      "conan": "cef",
+      "vcpkg": null,
+      "headers": [
+        "include/cef_*",
+        "include/base/cef_*",
+        "include/wrapper/cef_*",
+        "include/internal/cef_*",
+        "include/capi/cef_*",
+        "include/views/cef_*",
+        "include/test/cef_*",
+        "cef_*"
+      ],
+      "aliases": [
+        "CEF",
+        "chromium-embedded-framework",
+        "libcef"
+      ],
+      "registry": false
+    },
+    "webview2": {
+      "conan": "webview2",
+      "vcpkg": null,
+      "headers": [
+        "WebView2.h",
+        "WebView2EnvironmentOptions.h",
+        "WebView2Interop.h",
+        "WebView2Experimental.h"
+      ],
+      "aliases": [
+        "WebView2",
+        "Microsoft.Web.WebView2"
+      ],
+      "registry": false
+    },
+    "jbigkit": {
+      "conan": "jbig",
+      "vcpkg": "jbigkit",
+      "headers": [
+        "jbig.h",
+        "jbig85.h",
+        "jbig_ar.h"
+      ],
+      "aliases": [
+        "jbig",
+        "JBIG",
+        "jbigkit",
+        "libjbig"
+      ]
+    },
+    "giflib": {
+      "conan": "giflib",
+      "vcpkg": "giflib",
+      "headers": [
+        "gif_lib.h"
+      ],
+      "aliases": [
+        "GIF",
+        "gif",
+        "libgif",
+        "giflib"
+      ]
+    },
+    "readline": {
+      "conan": "readline",
+      "vcpkg": "readline",
+      "headers": [
+        "readline/"
+      ],
+      "aliases": [
+        "Readline",
+        "libreadline"
+      ]
+    },
+    "editline": {
+      "conan": "libedit",
+      "vcpkg": null,
+      "headers": [
+        "editline/",
+        "histedit.h"
+      ],
+      "aliases": [
+        "editline",
+        "libedit",
+        "libeditline",
+        "edit"
+      ],
+      "registry": false
+    },
+    "cpu-features": {
+      "conan": "cpu_features",
+      "vcpkg": "cpu-features",
+      "headers": [
+        "cpu_features_macros.h",
+        "cpuinfo_*"
+      ],
+      "aliases": [
+        "cpu_features",
+        "cpu-features"
+      ]
+    },
+    "opengl": {
+      "conan": "opengl",
+      "vcpkg": null,
+      "headers": [
+        "GL/gl.h",
+        "GL/glu.h",
+        "GL/glext.h",
+        "GL/glcorearb.h",
+        "GL/glx.h",
+        "GL/glxext.h",
+        "GLES/",
+        "GLES2/",
+        "GLES3/",
+        "EGL/",
+        "OpenGL/",
+        "KHR/"
+      ],
+      "aliases": [
+        "OpenGL",
+        "GLU",
+        "glu",
+        "opengl",
+        "GLES",
+        "GLESv2",
+        "egl",
+        "EGL",
+        "OPENGL_gl_LIBRARY"
+      ],
+      "registry": false,
+      "system": true
+    },
+    "glew": {
+      "conan": "glew",
+      "vcpkg": "glew",
+      "headers": [
+        "GL/glew.h",
+        "GL/wglew.h",
+        "GL/glxew.h"
+      ],
+      "aliases": [
+        "GLEW",
+        "glew"
+      ]
+    },
+    "freeglut": {
+      "conan": "freeglut",
+      "vcpkg": "freeglut",
+      "headers": [
+        "GL/glut.h",
+        "GL/freeglut.h",
+        "GL/freeglut_std.h",
+        "GL/freeglut_ext.h",
+        "GLUT/glut.h"
+      ],
+      "aliases": [
+        "GLUT",
+        "glut",
+        "freeglut"
+      ]
+    },
+    "pulseaudio": {
+      "conan": "pulseaudio",
+      "vcpkg": null,
+      "headers": [
+        "pulse/"
+      ],
+      "aliases": [
+        "libpulse",
+        "pulse",
+        "pulseaudio",
+        "libpulse-simple",
+        "pulse-simple"
+      ],
+      "registry": false,
+      "system": true
+    },
+    "alsa": {
+      "conan": "libalsa",
+      "vcpkg": null,
+      "headers": [
+        "alsa/"
+      ],
+      "aliases": [
+        "ALSA",
+        "alsa",
+        "alsa-lib",
+        "libasound",
+        "asound"
+      ],
+      "registry": false,
+      "system": true
+    },
+    "jack": {
+      "conan": "jack",
+      "vcpkg": null,
+      "headers": [
+        "jack/"
+      ],
+      "aliases": [
+        "jack",
+        "jack2",
+        "libjack",
+        "JACK"
+      ],
+      "registry": false,
+      "system": true
+    },
+    "python": {
+      "conan": "python",
+      "vcpkg": null,
+      "headers": [
+        "Python.h",
+        "pyconfig.h"
+      ],
+      "aliases": [
+        "Python",
+        "Python2",
+        "Python3",
+        "python3",
+        "libpython",
+        "PythonLibs",
+        "PythonInterp"
+      ],
+      "registry": false,
+      "system": true
+    },
+    "valgrind": {
+      "conan": "valgrind",
+      "vcpkg": null,
+      "headers": [
+        "valgrind/"
+      ],
+      "aliases": [
+        "valgrind",
+        "Valgrind"
+      ],
+      "registry": false,
+      "system": true
     }
   }
 }

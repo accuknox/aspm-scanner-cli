@@ -5,8 +5,10 @@ from typing import List, Optional, Set
 
 from aspm_cli.inference.base import InferenceResult, InferredDep, LanguageInferrer
 from aspm_cli.inference.cpp import CppInferrer
+from aspm_cli.inference.perl import PerlInferrer
+from aspm_cli.inference.python import PythonInferrer
 
-INFERRERS: List[LanguageInferrer] = [CppInferrer()]
+INFERRERS: List[LanguageInferrer] = [CppInferrer(), PythonInferrer(), PerlInferrer()]
 
 
 def infer_dependencies(root: str, existing_names: Optional[Set[str]] = None) -> InferenceResult:
