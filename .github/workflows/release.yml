@@ -121,7 +121,11 @@ jobs:
           files: |
             dist/*.whl
           draft: false
-          prerelease: ${{ contains(env.RELEASE_TAG, '-') }}
+          # A release that is not Latest (an -rc tag, or any tag on a release/X.Y branch) is created as a
+          # pre-release. softprops/action-gh-release@v1 ignores make_latest, and GitHub makes every new
+          # full release Latest, so this is what keeps such a release from replacing Latest. A manual
+          # rebuild (workflow_dispatch) keeps the old rule, so it never demotes an existing release.
+          prerelease: ${{ contains(env.RELEASE_TAG, '-') || (github.event_name == 'push' && needs.preflight.outputs.make_latest != 'true') }}
           make_latest: ${{ needs.preflight.outputs.make_latest || 'legacy' }}
 
   build-pyinstaller:
