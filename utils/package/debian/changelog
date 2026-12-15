@@ -1,8 +1,8 @@
-aspm-scanner-cli (0.17.2-rc.1) unstable; urgency=medium
+aspm-scanner-cli (0.17.2) unstable; urgency=medium
 
-  * Pre-release: C/C++ platform, toolchain and SDK components in source inference;
+  * Pre-release (not Latest): C/C++ platform, toolchain and SDK components in source inference;
     SBOM --asset-name; vendored Perl and Python packages and component version fixes (#90)
-  * Align CLI, wheel, and package version metadata to 0.17.2-rc.1
+  * Align CLI, wheel, and package version metadata to 0.17.2
 
  -- AccuKnox <accuknox@accuknox.com>  Tue, 15 Dec 2026 15:00:00 +0530
 
