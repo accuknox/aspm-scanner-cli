@@ -380,11 +380,12 @@ Flags used after `secret`:
 
 - `--container-mode`
 - `--engine` — `trufflehog` (default) or `gitleaks`
+- `--repo-url`, `--repo-branch` — name the Gitleaks asset (default: detected from the CI or git checkout)
 
 TruffleHog example:
 
 ```bash
-accuknox-aspm-scanner scan --skip-upload --keep-results secret --command "filesystem ." --container-mode
+accuknox-aspm-scanner scan --skip-upload --keep-results secret --command "git file://."
 ```
 
 Gitleaks example (SARIF output; upload uses `data_type=DS` → `DroopescanParser`; findings appear as **droopescan**, not in TruffleHog secret-scan filters):
@@ -392,9 +393,28 @@ Gitleaks example (SARIF output; upload uses `data_type=DS` → `DroopescanParser
 ```bash
 accuknox-aspm-scanner scan --skip-upload --keep-results secret \
   --engine gitleaks \
-  --command "detect --source . --report-format sarif --report-path results.json --no-banner" \
+  --command "detect --source . --no-banner" \
   --container-mode
 ```
+
+Good to know:
+
+- **Fetch the full history** (GitHub `fetch-depth: 0`, Azure DevOps `fetchDepth: 0`, GitLab `GIT_DEPTH: 0`).
+  In a shallow checkout, secrets that were committed and later deleted are not found, and the same secret can be
+  reported again for every new commit.
+- **A secret scan that fails uploads nothing and is reported as an error**, never as "no secrets found". Like
+  findings, it fails the build unless `--softfail` is set.
+- **Run TruffleHog `git file://.` from the root of the repository.** From a subfolder it reads nothing, and the CLI
+  warns.
+- **Gitleaks findings appear under `<repo-url>:<branch>`.** If the repository cannot be detected, the CLI warns and
+  the findings land on an asset shared by every such scan, `sarif_scan`; set `ACCUKNOX_REPO_URL` and
+  `ACCUKNOX_BRANCH`.
+- For Gitleaks the CLI sets the report format and path itself. `--exit-code` still sets the exit code for leaks.
+- With Gitleaks `--no-git`, reports that earlier scans kept in the scanned folder (`--keep-results`) are skipped,
+  with a warning. They are not code, and they hold secrets in plain text, so delete them when you are done.
+- **Checkouts owned by another user** (common in CI container jobs): git refuses to read them. For Gitleaks, the
+  CLI trusts the folder being scanned for that scan only and logs that it did. It changes no git settings, and it
+  never trusts a folder above the one being scanned.
 
 ### SCA Scan
 
@@ -859,9 +879,11 @@ accuknox-aspm-scanner pipeline --scans sast,sca,secret,iac,sbom --quality-gate
   `--secret-engine`, `--iac-command` (`-d .`), `--sbom-command` (`filesystem .`), `--ml-command`
   (`scan -p . -r json`), `--sq-sast-command`, `--container-mode`.
 - `--secret-command` defaults to TruffleHog git mode, `git file://.` (the checked-out commits), and to
-  `filesystem .` outside a git checkout. AccuKnox cannot yet import TruffleHog `filesystem` results, and in CI
-  filesystem mode also reports the token `actions/checkout` stores in `.git/config`. With
-  `--secret-engine gitleaks` the default is `detect --source .`.
+  `filesystem .` outside a git checkout, with a warning. AccuKnox cannot yet import TruffleHog `filesystem`
+  results: the upload is accepted but fails to process, so the secrets do not appear and a quality gate on the
+  scan ends in an error. In CI, filesystem mode also reports the token `actions/checkout` stores in
+  `.git/config`. To scan files outside a git checkout, use `--secret-engine gitleaks --secret-command
+  "detect --source . --no-git"`. With `--secret-engine gitleaks` the default is `detect --source .`.
 - `ml` scans model files (`.pkl .pt .pth .h5 .keras .pb .ckpt .npy`). The quality gate does not cover it: its
   result is uploaded outside the gate run, and model issues fail the build unless `--softfail`. In container
   mode the scanner image is pulled only when model files are found.
