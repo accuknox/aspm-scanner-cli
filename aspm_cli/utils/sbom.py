@@ -2,11 +2,14 @@ import os
 import shlex
 from typing import Any, Dict, List, Optional
 
+from aspm_cli.brand import get_brand
+
 SBOM_ALLOWED_SUBCOMMANDS = frozenset({"image", "rootfs", "filesystem", "fs"})
 FILESYSTEM_SUBCOMMANDS = frozenset({"filesystem", "fs"})
 DOCKER_WORKDIR = "/workdir"
-ACCUKNOX_SCANNER_TOOL_NAME = "accuknox-container-scanner"
-ACCUKNOX_SCANNER_VENDOR = "AccuKnox"
+# What the SBOM names as its scanner: the brand's names (for AccuKnox, "accuknox-container-scanner" by "AccuKnox").
+ACCUKNOX_SCANNER_TOOL_NAME = get_brand().sbom_tool_name
+ACCUKNOX_SCANNER_VENDOR = get_brand().sbom_vendor
 
 
 def parse_trivy_subcommand(command: str) -> Optional[str]:

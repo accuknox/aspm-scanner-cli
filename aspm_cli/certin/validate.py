@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from aspm_cli.brand import get_brand
+
 from typing import Any, Dict, List
 
 from collections import Counter
@@ -159,5 +161,5 @@ def attestation_properties(report: Dict[str, Any]) -> Dict[str, str]:
         "declared-unknown-pct": str(report["declared_unknown_pct"]),
         "components": str(report["components"]),
         "validator-version": report["validator_version"],
-        "claim": "Self-assessed by AccuKnox against the CERT-In SBOM minimum data fields; not a CERT-In certification",
+        "claim": f"Self-assessed by {get_brand().display_name} against the CERT-In SBOM minimum data fields; not a CERT-In certification",
     }

@@ -2,6 +2,7 @@ import os
 import sys
 
 from aspm_cli.commands.base_command import BaseCommand
+from aspm_cli.brand import get_brand
 from aspm_cli.utils.common import endpoint_from_token
 from aspm_cli.utils.logger import Logger
 from aspm_cli.utils.quality_gate import (
@@ -69,7 +70,9 @@ class GateCommand(BaseCommand):
             "accuknox_gate_token": args.gate_token or os.getenv("ACCUKNOX_GATE_TOKEN"),
         }
         if not config["accuknox_endpoint"]:
-            config["accuknox_endpoint"] = endpoint_from_token(config["accuknox_gate_token"], config["accuknox_token"])
+            config["accuknox_endpoint"] = (
+                endpoint_from_token(config["accuknox_gate_token"], config["accuknox_token"]) or get_brand().default_endpoint
+            )
         try:
             if not config["accuknox_endpoint"] or not (config["accuknox_token"] or config["accuknox_gate_token"]):
                 raise GateConfigError("The endpoint and a token are required (--endpoint/--token or ACCUKNOX_*).")

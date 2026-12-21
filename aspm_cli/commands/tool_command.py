@@ -3,11 +3,17 @@ import sys
 from colorama import Fore
 from pydantic import ValidationError
 
+from aspm_cli.brand import get_brand
 from aspm_cli.commands.base_command import BaseCommand
 from aspm_cli.tool.download import DARWIN_SUPPORTED_TOOLS, WINDOWS_SUPPORTED_TOOLS, ToolDownloader
 from aspm_cli.utils.logger import Logger
 from aspm_cli.utils.spinner import Spinner
 from aspm_cli.utils.validation import ALLOWED_TOOL_TYPES, ToolDownloadConfig
+
+
+def _tool_types():
+    """Tools this brand's build installs: all of them for AccuKnox, as before."""
+    return [t for t in ALLOWED_TOOL_TYPES if get_brand().allows_tool_type(t)]
 
 class ToolCommand(BaseCommand):
     help_text = "Manage internal tools (install/update)"
@@ -34,8 +40,8 @@ class ToolCommand(BaseCommand):
         )
         group.add_argument(
             "--type",
-            choices=ALLOWED_TOOL_TYPES,
-            help=f"Tool to install/update (choices: {', '.join(ALLOWED_TOOL_TYPES)})"
+            choices=_tool_types(),
+            help=f"Tool to install/update (choices: {', '.join(_tool_types())})"
         )
 
     def execute(self, args):
@@ -54,7 +60,7 @@ class ToolCommand(BaseCommand):
         if validated.all:
             # ponytail: --all skips tools with no native installer here (e.g. dast on Windows)
             supported = {"win32": WINDOWS_SUPPORTED_TOOLS, "darwin": DARWIN_SUPPORTED_TOOLS}.get(sys.platform)
-            for tool in ALLOWED_TOOL_TYPES:
+            for tool in _tool_types():
                 if supported and tool not in supported:
                     continue
                 spinner = Spinner(message=f"{action_message_present[args.mode]} tool for: {tool}")

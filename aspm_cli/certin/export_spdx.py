@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from aspm_cli.brand import get_brand
+
 from typing import Any, Dict, List, Optional
 
 import re
@@ -66,7 +68,7 @@ def build_spdx(
 ) -> Dict[str, Any]:
     meta = sbom.meta
     created = to_iso_z(meta.timestamp) or now_iso()
-    tool = meta.tools[0] if meta.tools else {"name": "AccuKnox", "version": ""}
+    tool = meta.tools[0] if meta.tools else {"name": get_brand().sbom_vendor, "version": ""}
     tool_label = "Tool: {}{}".format(tool["name"], "-" + tool["version"] if tool.get("version") else "")
     creators = [tool_label] + ["Person: " + a for a in meta.authors]
     if meta.manufacturer:

@@ -1,0 +1,19 @@
+{
+  "id": "accuknox",
+  "package_name": "accuknox-aspm-scanner",
+  "command_name": "accuknox-aspm-scanner",
+  "display_name": "AccuKnox",
+  "description": "AccuKnox ASPM Scanner",
+  "author": "AccuKnox",
+  "author_email": "accuknox@accuknox.com",
+  "env_prefix": "ACCUKNOX_",
+  "default_endpoint": null,
+  "tool_download_base": "https://github.com/accuknox/aspm-scanner-cli/releases/download",
+  "sbom_vendor": "AccuKnox",
+  "sbom_tool_name": "accuknox-container-scanner",
+  "sbom_default_author": "AccuKnox ASPM Scanner",
+  "install_dirs": {"windows": "AccuKnox", "user": "accuknox", "global": "accuknox-aspm-scanner"},
+  "commands": null,
+  "scan_types": null,
+  "tool_types": null
+}

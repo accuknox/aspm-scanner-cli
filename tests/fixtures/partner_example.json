@@ -1,0 +1,19 @@
+{
+  "id": "example",
+  "package_name": "example-scanner",
+  "command_name": "example-scanner",
+  "display_name": "ExampleCo",
+  "description": "ExampleCo Scanner",
+  "author": "ExampleCo",
+  "author_email": "",
+  "env_prefix": "EXAMPLE_",
+  "default_endpoint": null,
+  "tool_download_base": "https://github.com/accuknox/aspm-scanner-cli/releases/download",
+  "sbom_vendor": "ExampleCo",
+  "sbom_tool_name": "exampleco-container-scanner",
+  "sbom_default_author": "ExampleCo Scanner",
+  "install_dirs": {"windows": "ExampleCo", "user": "exampleco", "global": "exampleco-scanner"},
+  "commands": ["scan", "tool"],
+  "scan_types": ["container", "iac"],
+  "tool_types": ["container", "iac", "syft"]
+}

@@ -10,6 +10,7 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
+from aspm_cli.brand import get_brand, install_dir_name
 from aspm_cli.utils.docker_runtime import cpu_arch, local_tool_install_supported, platform_name
 from aspm_cli.utils.logger import Logger
 from aspm_cli.utils.tls import download_context
@@ -72,6 +73,10 @@ LINUX_TARBALL_SHA256 = {
 }
 
 
+# Release host for the bundles above: the brand's, which for AccuKnox is this repo's GitHub releases.
+_RELEASES = get_brand().tool_download_base
+
+
 class ChecksumMismatch(ValueError):
     """A downloaded file does not match its pinned SHA-256."""
 
@@ -96,13 +101,13 @@ class ToolDownloader:
         # AI SAST (codeassure, context-graph) is not here: it installs from this release's
         # ai-sast-SHA256SUMS (see tool/ai_sast.py).
         "Linux": {
-            "iac":"https://github.com/accuknox/aspm-scanner-cli/releases/download/v0.10.1/iac.tar.gz",
-            "container": "https://github.com/accuknox/aspm-scanner-cli/releases/download/v0.10.1/container.tar.gz",
-            "secret": "https://github.com/accuknox/aspm-scanner-cli/releases/download/v0.10.1/secret.tar.gz",
-            "sq-sast": "https://github.com/accuknox/aspm-scanner-cli/releases/download/v0.10.1/sq-sast.tar.gz",
-            "sast": "https://github.com/accuknox/aspm-scanner-cli/releases/download/v0.10.1/sast.tar.gz",
-            "dast": "https://github.com/accuknox/aspm-scanner-cli/releases/download/v0.10.1/dast.tar.gz",
-            "gitleaks": "https://github.com/accuknox/aspm-scanner-cli/releases/download/v0.15.2-rc.3/gitleaks.tar.gz",
+            "iac":f"{_RELEASES}/v0.10.1/iac.tar.gz",
+            "container": f"{_RELEASES}/v0.10.1/container.tar.gz",
+            "secret": f"{_RELEASES}/v0.10.1/secret.tar.gz",
+            "sq-sast": f"{_RELEASES}/v0.10.1/sq-sast.tar.gz",
+            "sast": f"{_RELEASES}/v0.10.1/sast.tar.gz",
+            "dast": f"{_RELEASES}/v0.10.1/dast.tar.gz",
+            "gitleaks": f"{_RELEASES}/v0.15.2-rc.3/gitleaks.tar.gz",
         },
     }
 
@@ -112,9 +117,9 @@ class ToolDownloader:
         self.is_darwin = self.system == "Darwin"
 
         if self.is_windows:
-            self.install_dir = Path(os.getenv("USERPROFILE")) / "AppData" / "Local" / "Programs" / "AccuKnox"
+            self.install_dir = Path(os.getenv("USERPROFILE")) / "AppData" / "Local" / "Programs" / install_dir_name("windows")
         else:
-            self.install_dir = Path.home() / ".local" / "bin" / "accuknox"
+            self.install_dir = Path.home() / ".local" / "bin" / install_dir_name("user")
 
         self.install_dir.mkdir(parents=True, exist_ok=True)
 

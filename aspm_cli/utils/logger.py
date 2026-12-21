@@ -43,7 +43,8 @@ class Logger:
 
         class ColoredFormatter(logging.Formatter):
             def format(self, record):
-                log_message = super().format(record)
+                from aspm_cli.brand import rewrite  # late import: brand.py must not depend on logging setup
+                log_message = rewrite(super().format(record))
                 # Apply color formatting based on log level
                 if record.levelname == 'ERROR':
                     return Fore.RED + log_message

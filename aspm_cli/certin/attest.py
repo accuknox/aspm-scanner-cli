@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from aspm_cli.brand import get_brand
+
 from typing import Any, Dict
 
 from .rules import ATTEST_PREFIX
@@ -21,7 +23,7 @@ def embed_attestation(doc: Dict[str, Any], report: Dict[str, Any]) -> Dict[str, 
         md["properties"] = existing + [{"name": ATTEST_PREFIX + k, "value": v} for k, v in props.items()]
     else:
         ci = doc["creationInfo"]
-        tool = ci["creators"][0] if ci.get("creators") else "Tool: AccuKnox"
+        tool = ci["creators"][0] if ci.get("creators") else f"Tool: {get_brand().sbom_vendor}"
         date = ci["created"]
         kept = [a for a in doc.get("annotations", []) if not a.get("comment", "").startswith(ATTEST_PREFIX)]
         doc["annotations"] = kept + [

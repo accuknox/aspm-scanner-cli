@@ -8,6 +8,7 @@ import json
 import logging
 from colorama import Fore
 
+from aspm_cli.brand import get_brand
 from aspm_cli.utils.logger import Logger
 from aspm_cli.utils.spinner import Spinner
 
@@ -84,6 +85,10 @@ def clean_env_vars():
             os.environ[key] = value[1:-1]
 
 def print_banner():
+    brand = get_brand()
+    if not brand.is_accuknox:
+        print(Fore.BLUE + brand.description.upper())
+        return
     try:
         banner = r"""
         ┏━┓┏━╸┏━╸╻ ╻╻┏ ┏┓╻┏━┓╻ ╻ ┏━┓┏━┓┏━┓┏┳┓ ┏━┓┏━╸┏━┓┏┓╻┏┓╻┏━╸┏━┓

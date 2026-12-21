@@ -1,7 +1,9 @@
+import argparse
 import os
 import sys
 from pydantic import ValidationError
 
+from aspm_cli.brand import get_brand
 from aspm_cli.commands.base_command import BaseCommand
 from aspm_cli.scanners import scanner_registry
 from aspm_cli.utils.logger import Logger
@@ -26,8 +28,17 @@ from aspm_cli.utils.scan_runner import (
     upload_run,
 )
 
+def _gate_help(text):
+    """Quality-gate flags are listed only in a build that ships the gate command (AccuKnox does)."""
+    return text if get_brand().allows_command("gate") else argparse.SUPPRESS
+
+
 class ScanCommand(BaseCommand):
-    help_text = f"Run a security scan (e.g. {', '.join(ALLOWED_SCAN_TYPES)})"
+    @property
+    def help_text(self):
+        # A partner brand lists only the scan types it ships; AccuKnox lists them all, as before.
+        scan_types = [s for s in ALLOWED_SCAN_TYPES if get_brand().allows_scan_type(s)]
+        return f"Run a security scan (e.g. {', '.join(scan_types)})"
 
     def configure_parser(self, parser):
         subparsers = parser.add_subparsers(dest="scantype")
@@ -55,7 +66,7 @@ class ScanCommand(BaseCommand):
         parser.add_argument(
             "--quality-gate",
             action="store_true",
-            help=(
+            help=_gate_help(
                 "Tie this upload to a quality-gate run so policy thresholds decide the build. Findings no longer "
                 "fail this step; run `accuknox-aspm-scanner gate` after all scans (or use `pipeline`). "
                 "Also enabled by ACCUKNOX_QUALITY_GATE=true."
@@ -63,19 +74,21 @@ class ScanCommand(BaseCommand):
         )
         parser.add_argument(
             "--gate-scanners",
-            help=f"Quality gate: every scan type this run uploads, e.g. SG,TR,IAC (of {', '.join(GATE_SCANNERS)}).",
+            help=_gate_help(f"Quality gate: every scan type this run uploads, e.g. SG,TR,IAC (of {', '.join(GATE_SCANNERS)})."),
         )
         parser.add_argument(
             "--cli-id",
-            help="Quality gate: run id shared by all steps (default: ACCUKNOX_CLI_ID, else derived from the CI run).",
+            help=_gate_help("Quality gate: run id shared by all steps (default: ACCUKNOX_CLI_ID, else derived from the CI run)."),
         )
         parser.add_argument(
             "--repository",
-            help="Quality gate: owner/name that policy scopes match (default: derived from the repository URL).",
+            help=_gate_help("Quality gate: owner/name that policy scopes match (default: derived from the repository URL)."),
         )
 
         # Dynamically add subparsers for each registered scanner
         for scan_type, scanner_class in scanner_registry.items():
+            if not get_brand().allows_scan_type(scan_type):
+                continue  # not part of this brand's build: left out of help and the parser
             scanner_instance = scanner_class() # Create instance to get help_text
             scan_parser = subparsers.add_parser(scan_type.lower(), help=scanner_instance.help_text)
             scanner_instance.add_arguments(scan_parser)

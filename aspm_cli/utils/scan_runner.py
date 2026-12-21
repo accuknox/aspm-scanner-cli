@@ -8,7 +8,11 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
+import shlex
 from dataclasses import dataclass
+
+from aspm_cli.brand import get_brand
 
 from aspm_cli.scanners import scanner_registry
 from aspm_cli.utils.certin_sbom import (
@@ -53,12 +57,73 @@ class UploadOutcome:
     empty_sbom: bool = False
 
 
+# CI variables that name the repository as owner/name, checked in this order.
+_CI_REPO_NAME_VARS = (
+    "GITHUB_REPOSITORY",        # GitHub Actions
+    "CI_PROJECT_PATH",          # GitLab CI
+    "BITBUCKET_REPO_FULL_NAME", # Bitbucket Pipelines
+    "BUILD_REPOSITORY_NAME",    # Azure DevOps
+)
+
+
+def _label_text(value: str) -> str:
+    """A label the platform takes: letters, digits, '.', '_' and '-'; anything else becomes '-'."""
+    return re.sub(r"[^A-Za-z0-9._-]+", "-", value).strip("-.")[:128]
+
+
+def _image_from_command(command) -> str:
+    """The image a container scan names (``image alpine:3.19`` -> ``alpine``), or ''."""
+    try:
+        parts = shlex.split(command or "")
+    except ValueError:
+        return ""
+    if not parts or parts[0] != "image":
+        return ""
+    targets = [p for p in parts[1:] if not p.startswith("-")]
+    if not targets:
+        return ""
+    image = targets[-1].split("@", 1)[0]
+    name = image.rsplit("/", 1)[-1]
+    return name.split(":", 1)[0]
+
+
+def default_label(args, env=None) -> str:
+    """Label used when neither --label nor ACCUKNOX_LABEL is set.
+
+    The CI repository (owner/name), else the image a container scan names, else the folder the
+    scan runs in. Only used when no label was given; an explicit label always wins.
+    """
+    env = os.environ if env is None else env
+    for name in _CI_REPO_NAME_VARS:
+        label = _label_text(env.get(name) or "")
+        if label:
+            return label
+    if (getattr(args, "scantype", "") or "").lower() == "container":
+        label = _label_text(_image_from_command(getattr(args, "command", None)))
+        if label:
+            return label
+    return _label_text(os.path.basename(os.path.abspath(os.getcwd()))) or "default"
+
+
+def resolve_label(args) -> str:
+    label = args.label or os.getenv("ACCUKNOX_LABEL")
+    if label:
+        return label
+    label = default_label(args)
+    Logger.get_logger().info(f"No label given (--label or ACCUKNOX_LABEL). Using '{label}'.")
+    return label
+
+
 def build_accuknox_config(args) -> dict:
     """Upload settings from flags (before the scan name) or ACCUKNOX_* variables."""
     token = args.token or os.getenv("ACCUKNOX_TOKEN")
+    skip_upload = getattr(args, "skip_upload", False)
     return {
-        "accuknox_endpoint": args.endpoint or os.getenv("ACCUKNOX_ENDPOINT") or endpoint_from_token(token),
-        "accuknox_label": args.label or os.getenv("ACCUKNOX_LABEL"),
+        "accuknox_endpoint": (
+            args.endpoint or os.getenv("ACCUKNOX_ENDPOINT") or endpoint_from_token(token) or get_brand().default_endpoint
+        ),
+        # The label is only needed for an upload, so --skip-upload runs log nothing about it.
+        "accuknox_label": (args.label or os.getenv("ACCUKNOX_LABEL")) if skip_upload else resolve_label(args),
         "accuknox_token": token,
         "accuknox_tenant": args.tenant or os.getenv("ACCUKNOX_TENANT"),
         "accuknox_project_name": resolve_project_name(args.project_name),
