@@ -18,7 +18,7 @@ from aspm_cli.utils.certin_sbom import (
     print_report,
     resolve_sbom_author,
 )
-from aspm_cli.utils.common import upload_results
+from aspm_cli.utils.common import endpoint_from_token, upload_results
 from aspm_cli.utils.config import ConfigValidator
 from aspm_cli.utils.logger import Logger
 from aspm_cli.utils.sbom import (
@@ -55,10 +55,11 @@ class UploadOutcome:
 
 def build_accuknox_config(args) -> dict:
     """Upload settings from flags (before the scan name) or ACCUKNOX_* variables."""
+    token = args.token or os.getenv("ACCUKNOX_TOKEN")
     return {
-        "accuknox_endpoint": args.endpoint or os.getenv("ACCUKNOX_ENDPOINT"),
+        "accuknox_endpoint": args.endpoint or os.getenv("ACCUKNOX_ENDPOINT") or endpoint_from_token(token),
         "accuknox_label": args.label or os.getenv("ACCUKNOX_LABEL"),
-        "accuknox_token": args.token or os.getenv("ACCUKNOX_TOKEN"),
+        "accuknox_token": token,
         "accuknox_tenant": args.tenant or os.getenv("ACCUKNOX_TENANT"),
         "accuknox_project_name": resolve_project_name(args.project_name),
     }

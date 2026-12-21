@@ -53,7 +53,7 @@ class AccuknoxConfig(BaseModel):
             if self.accuknox_endpoint is None:
                 raise ValueError(
                     f"Accuknox Endpoint is required for uploading scan results. "
-                    f"Either provide it via CLI argument or set the 'ACCUKNOX_ENDPOINT' environment variable, "
+                    f"Either provide it via CLI argument, set the 'ACCUKNOX_ENDPOINT' environment variable, or pass a token that names it, "
                     "or use '--skip-upload' if you don't want to upload results."
                 )
             if self.accuknox_label is None:

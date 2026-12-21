@@ -55,7 +55,7 @@ accuknox-aspm-scanner pipeline --scans sast,secret \
 
 | Option | Purpose |
 |---|---|
-| `--endpoint`, `--label`, `--token`, `--tenant` | Upload settings. Default to `ACCUKNOX_ENDPOINT`, `ACCUKNOX_LABEL`, `ACCUKNOX_TOKEN`, `ACCUKNOX_TENANT`. |
+| `--endpoint`, `--label`, `--token`, `--tenant` | Upload settings. Default to `ACCUKNOX_ENDPOINT`, `ACCUKNOX_LABEL`, `ACCUKNOX_TOKEN`, `ACCUKNOX_TENANT`. Without an endpoint, the host in the token's `iss` claim is used (not for on-prem tokens; see the README). |
 | `--project-name` | Project name. **Required for the `sbom` scan.** |
 | `--quality-gate` | Let the AccuKnox policy decide the build (also `ACCUKNOX_QUALITY_GATE=true`). |
 | `--softfail` | Report findings / a policy failure without failing the build (also `SOFT_FAIL=TRUE`). |
