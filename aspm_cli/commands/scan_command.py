@@ -32,7 +32,7 @@ class ScanCommand(BaseCommand):
     def configure_parser(self, parser):
         subparsers = parser.add_subparsers(dest="scantype")
 
-        parser.add_argument("--endpoint", help="The URL of the Control Panel to push the scan results to.")
+        parser.add_argument("--endpoint", help="The URL of the Control Panel to push the scan results to (default: read from the token).")
         parser.add_argument("--label", help="The label created in AccuKnox for associating scan results.")
         parser.add_argument("--token", help="The token for authenticating with the Control Panel.")
         parser.add_argument("--tenant", help="Tenant ID [Optional]")

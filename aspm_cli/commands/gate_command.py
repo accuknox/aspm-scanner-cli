@@ -2,6 +2,7 @@ import os
 import sys
 
 from aspm_cli.commands.base_command import BaseCommand
+from aspm_cli.utils.common import endpoint_from_token
 from aspm_cli.utils.logger import Logger
 from aspm_cli.utils.quality_gate import (
     DEFAULT_GATE_TIMEOUT,
@@ -44,7 +45,7 @@ class GateCommand(BaseCommand):
     help_text = "Wait for the quality gate verdict of a run and fail the build accordingly"
 
     def configure_parser(self, parser):
-        parser.add_argument("--endpoint", help="The URL of the Control Panel.")
+        parser.add_argument("--endpoint", help="The URL of the Control Panel (default: read from the token).")
         parser.add_argument("--token", help="The token for authenticating with the Control Panel.")
         parser.add_argument("--tenant", help="Tenant ID [Optional]")
         parser.add_argument(
@@ -67,6 +68,8 @@ class GateCommand(BaseCommand):
             "accuknox_tenant": args.tenant or os.getenv("ACCUKNOX_TENANT"),
             "accuknox_gate_token": args.gate_token or os.getenv("ACCUKNOX_GATE_TOKEN"),
         }
+        if not config["accuknox_endpoint"]:
+            config["accuknox_endpoint"] = endpoint_from_token(config["accuknox_gate_token"], config["accuknox_token"])
         try:
             if not config["accuknox_endpoint"] or not (config["accuknox_token"] or config["accuknox_gate_token"]):
                 raise GateConfigError("The endpoint and a token are required (--endpoint/--token or ACCUKNOX_*).")

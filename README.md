@@ -132,7 +132,7 @@ python -m aspm_cli.cli --help
 
 AccuKnox upload variables are optional when `--skip-upload` is used.
 
-- `ACCUKNOX_ENDPOINT`: Control plane URL for result upload
+- `ACCUKNOX_ENDPOINT`: Control plane URL for result upload. Optional when the token names it (see [Endpoint from the token](#endpoint-from-the-token))
 - `ACCUKNOX_LABEL`: Label used to associate uploaded results
 - `ACCUKNOX_TOKEN`: Bearer token for upload
 - `ACCUKNOX_CLI_ID`: CI/CD quality-gate run id (uuid) shared by every scanner and the `gate` step in one pipeline run. Falls back for `--cli-id`. See [CI/CD Quality Gate](#cicd-quality-gate).
@@ -242,9 +242,23 @@ Common flags used before the scan name:
 
 If you do not use `--skip-upload`, you must provide:
 
-- `ACCUKNOX_ENDPOINT` or `--endpoint`
 - `ACCUKNOX_LABEL` or `--label`
 - `ACCUKNOX_TOKEN` or `--token`
+- `ACCUKNOX_ENDPOINT` or `--endpoint`, unless the token names it
+
+### Endpoint from the token
+
+AccuKnox tokens carry the Control Panel host in their `iss` claim (for example `cspm.demo.accuknox.com`).
+When neither `--endpoint` nor `ACCUKNOX_ENDPOINT` is set, `scan`, `pipeline` and `gate` use that host, so on
+SaaS the token alone is enough. An explicit endpoint always wins. `gate` (and `pipeline --quality-gate`) reads
+the gate token first, then `ACCUKNOX_TOKEN`.
+
+Pass the endpoint explicitly when the token does not name a reachable host:
+
+- **On-prem and local deployments.** Their tokens carry a placeholder (`cspm.example.com`, `localhost`), which the
+  CLI ignores: set `ACCUKNOX_ENDPOINT` (e.g. `https://10.0.0.5`).
+- **Plain-HTTP servers.** A host without a scheme is reached over `https://`; use `--endpoint http://...`.
+- **Endpoints with a path.** Only a host (or IP), with optional scheme and port, is taken from the token.
 
 You can provide upload settings in either style:
 
@@ -989,6 +1003,8 @@ The repository and branch are detected from the CI environment or git. Policy sc
 Uploads use `ACCUKNOX_TOKEN`. The gate API identifies a *user*, which that token may not, so `gate` and
 `pipeline` use `ACCUKNOX_GATE_TOKEN` (or `--gate-token`) for polling and fall back to `ACCUKNOX_TOKEN`. If the
 fallback is rejected the error says so. Keep both as CI secrets.
+
+Either token also supplies the endpoint when none is set: see [Endpoint from the token](#endpoint-from-the-token).
 
 ### GitHub Actions example
 

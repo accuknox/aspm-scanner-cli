@@ -42,7 +42,7 @@ Tool locations:
 
 These are only required when not using `--skip-upload`:
 
-- `ACCUKNOX_ENDPOINT`
+- `ACCUKNOX_ENDPOINT` (always required on-prem: on-prem tokens do not name the server, so it cannot be read from the token)
 - `ACCUKNOX_LABEL`
 - `ACCUKNOX_TOKEN`
 - `ACCUKNOX_PROJECT_NAME` for SBOM uploads (legacy `ACCUKNOX_PROJECT` also accepted). Not required for container vulnerability scans.

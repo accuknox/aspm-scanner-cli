@@ -1,4 +1,6 @@
+import base64
 import os
+import re
 import sys
 import requests
 import urllib3
@@ -45,6 +47,35 @@ def _build_endpoint_url(endpoint, api_path):
     if endpoint.startswith(("http://", "https://")):
         return f"{endpoint}{api_path}"
     return f"https://{endpoint}{api_path}"
+
+# A host name, an IPv4 address or a bracketed IPv6 address (on-prem), with optional scheme and port.
+_ISSUER_HOST = re.compile(r"(https?://)?(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+)(:\d+)?")
+# Defaults that on-prem and local deployments leave in ``iss`` ("cspm.example.com", "localhost"):
+# not where the Control Panel is, so such tokens still need --endpoint.
+_PLACEHOLDER_HOST = re.compile(
+    r"localhost|.+\.localhost|127(\.\d+){3}|::1|0\.0\.0\.0|(.+\.)?example\.(com|net|org)|.+\.(example|invalid|test)",
+    re.IGNORECASE,
+)
+
+
+def endpoint_from_token(*tokens):
+    """The Control Panel host named in the ``iss`` claim of the first token that has a usable one, or None.
+
+    The claim is only read, not verified: it picks where the token is sent, and that
+    server still checks the signature. Anything but a host (with optional scheme and port)
+    is ignored; http:// is accepted on purpose, for on-prem Control Panels served over plain HTTP.
+    """
+    for token in tokens:
+        try:
+            payload = token.split(".")[1]
+            issuer = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4))).get("iss")
+        except (AttributeError, IndexError, ValueError, TypeError):
+            continue
+        match = _ISSUER_HOST.fullmatch(issuer) if isinstance(issuer, str) else None
+        if match and not _PLACEHOLDER_HOST.fullmatch(match.group(2).strip("[]").rstrip(".")):
+            return issuer
+    return None
+
 
 def clean_env_vars():
     """Removes surrounding quotes from all environment variables."""
