@@ -1,3 +1,12 @@
+aspm-scanner-cli (0.17.4) unstable; urgency=medium
+
+  * --endpoint / ACCUKNOX_ENDPOINT are optional: when unset, the endpoint is read from the
+    token's iss claim (gate token first for the quality gate); on-prem and local tokens, whose
+    iss is a placeholder, still need ACCUKNOX_ENDPOINT
+  * Align CLI, wheel, and package version metadata to 0.17.4
+
+ -- AccuKnox <accuknox@accuknox.com>  Mon, 21 Dec 2026 15:00:00 +0530
+
 aspm-scanner-cli (0.17.3) unstable; urgency=medium
 
   * Gitleaks secret findings go to one asset per repository and branch instead of the shared
