@@ -511,13 +511,13 @@ def test_hosts_the_app_uses_are_crawled_but_not_attacked(profile):
 
 def test_image_messages_do_not_name_the_engine():
     from unittest import mock
-    from aspm_cli.utils.docker_pull import docker_pull
+    module = importlib.import_module("aspm_cli.utils.docker_pull")  # aspm_cli.utils.docker_pull is also a function
     failed = mock.Mock(returncode=1, stdout="", stderr="denied: ghcr.io/zaproxy/zaproxy")
     scanner = DASTScanner.__new__(DASTScanner)
     scanner.zap_image = "ghcr.io/zaproxy/zaproxy:weekly"
-    with mock.patch("aspm_cli.utils.docker_pull.subprocess.run", return_value=failed), \
-            mock.patch("aspm_cli.utils.docker_pull.Logger") as logger, pytest.raises(RuntimeError) as error:
-        docker_pull(scanner.zap_image, mask=lambda t: scanner._scrub(t.replace(scanner.zap_image, "DAST scanner image")))
+    with mock.patch.object(module.subprocess, "run", return_value=failed), \
+            mock.patch.object(module, "Logger") as logger, pytest.raises(RuntimeError) as error:
+        module.docker_pull(scanner.zap_image, mask=lambda t: scanner._scrub(t.replace(scanner.zap_image, "DAST scanner image")))
     shown = f"{logger.get_logger().mock_calls} {error.value}"
     assert "DAST scanner image" in shown and "zap" not in shown
     assert scanner._scrub("org.parosproxy.paros.Constant") == "org.dast.dast.Constant"
