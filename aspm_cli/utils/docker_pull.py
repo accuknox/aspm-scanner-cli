@@ -13,13 +13,13 @@ def _image_exists_locally(image: str) -> bool:
     return result.returncode == 0
 
 
-def docker_pull(image: str, platform: str = None):
-    """Pull a Docker image, or use it if already present locally."""
+def docker_pull(image: str, platform: str = None, mask=str):
+    """Pull a Docker image, or use it if already present locally. `mask` is applied to every message."""
     if _image_exists_locally(image):
-        Logger.get_logger().debug(f"Using local Docker image: {image}")
+        Logger.get_logger().debug(mask(f"Using local Docker image: {image}"))
         return
 
-    Logger.get_logger().debug(f"Pulling Docker image: {image}")
+    Logger.get_logger().debug(mask(f"Pulling Docker image: {image}"))
     cmd = ["docker", "pull"]
     if platform:
         cmd.extend(["--platform", platform])
@@ -27,9 +27,9 @@ def docker_pull(image: str, platform: str = None):
     result = subprocess.run(cmd, capture_output=True, **utf8_text())
 
     if result.returncode != 0:
-        Logger.get_logger().error(f"Failed to pull image {image}")
-        Logger.get_logger().error(result.stderr)
-        raise RuntimeError(f"Failed to pull image: {image}")
+        Logger.get_logger().error(mask(f"Failed to pull image {image}"))
+        Logger.get_logger().error(mask(result.stderr))
+        raise RuntimeError(mask(f"Failed to pull image: {image}"))
 
-    Logger.get_logger().debug(result.stdout)
-    Logger.get_logger().debug(f"Successfully pulled image: {image}")
+    Logger.get_logger().debug(mask(result.stdout))
+    Logger.get_logger().debug(mask(f"Successfully pulled image: {image}"))

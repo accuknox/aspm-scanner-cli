@@ -148,8 +148,8 @@ accuknox-aspm-scanner scan --skip-upload --keep-results --project-name demo-proj
 ### DAST scan with mirrored scanner image
 
 ```bash
-export SCAN_IMAGE=registry.local/dast/scanner:2.16.1
-accuknox-aspm-scanner scan --skip-upload --keep-results dast --scan-type baseline --target http://example.com/ --options "-I" --container-mode
+export SCAN_IMAGE=registry.local/accuknox-dast:1.0.0
+accuknox-aspm-scanner scan --skip-upload --keep-results dast --scan-type baseline --target http://example.com/ --options "-I"
 ```
 
 ### SonarQube SAST scan against self-hosted SonarQube
@@ -238,13 +238,9 @@ export SONAR_TOKEN=<TOKEN>
 accuknox-aspm-scanner scan --skip-upload sq-sast --project "https://sonarqube.internal/dashboard?id=my-project"
 ```
 
-### DAST local mode is partial
+### DAST always uses Docker
 
-The current DAST implementation does not fully support local execution for the `baseline` and `full` scan types.
-
-Workaround:
-
-- Use `--container-mode` for DAST runs.
+DAST runs in a container without `--container-mode`. See [`dast-scan.md`](dast-scan.md#on-prem) for mirrored images and internal CAs.
 
 ### Local tool installation is not air-gap friendly by default
 

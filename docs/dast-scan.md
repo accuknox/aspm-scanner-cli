@@ -1,197 +1,230 @@
 # DAST Scan
 
-`accuknox-aspm-scanner scan dast` runs a dynamic scan against a live target. This guide covers
-all four ways to run it: `--scan-type baseline`/`full`, `--scan-type api` for an
-OpenAPI/Swagger/SOAP/GraphQL definition, the `--auth-*` convenience flags for a
-browser-authenticated scan, and `--dast-plan` for full control via an automation plan.
+`accuknox-aspm-scanner scan dast` runs a dynamic scan against a live target: web applications and
+APIs, anonymous or logged in (including TOTP/MFA). Full control is available with your own
+automation plan (`--dast-plan`).
 
-DAST requires `--container-mode` (Docker) in every case above. Authenticated scans (`--auth-*` or
-a plan with an `authentication` block) additionally need the headless Firefox/geckodriver bundled
-in the scanner image — nothing extra to install, it's already there.
+It runs in Docker; plan for about 4 GB of free memory, of which the scanner alone may use 3 GB.
 
-## Quick reference
+**Active scans (`standard`, `extended`, `comprehensive` and every `--api-spec` scan) attack the
+target.** Only run them against systems you are allowed to test.
 
-Local run, no upload (swap in your own target/credentials):
+## Quick start
 
 ```bash
-# Unauthenticated — passive only (baseline)
-accuknox-aspm-scanner scan --skip-upload --keep-results dast \
-  --scan-type baseline --target https://example.com --options "-m 5" \
-  --container-mode \
-  --severity-threshold HIGH
+# Web app, passive scan (nothing is attacked)
+accuknox-aspm-scanner scan dast --scan-type baseline --target https://example.com
 
-# Unauthenticated — passive + active scan (full)
-accuknox-aspm-scanner scan --skip-upload --keep-results dast \
-  --scan-type full --target https://example.com --options "-m 5" \
-  --container-mode \
-  --severity-threshold HIGH
+# Web app with a simple login
+accuknox-aspm-scanner scan dast --scan-type standard --target https://example.com \
+  --login-url https://example.com/login --username user@example.com --password 'your-password' \
+  --logged-in-regex "Welcome" --logged-out-regex "Sign In" --login-fallback-url https://example.com/dashboard
 
-# Authenticated — browser-based login
-accuknox-aspm-scanner scan --skip-upload --keep-results dast \
-  --scan-type baseline --target https://example.com --options "-m 5" \
-  --container-mode \
-  --severity-threshold HIGH \
-  --auth-url "https://example.com/login" \
-  --auth-username "user@example.com" \
-  --auth-password "your-password" \
-  --auth-login-fallback-url "https://example.com/account" \
-  --auth-logged-in-regex "user@example\.com"
+# Web app with MFA: a recorded login plus the secret key of the authenticator app
+accuknox-aspm-scanner scan dast --scan-type standard --target https://example.com \
+  --zst-script ./login.zst --totp-secret BASE32SECRET
 
-# API scan against a Swagger/OpenAPI definition (openapi.json in current dir)
-accuknox-aspm-scanner scan --skip-upload --keep-results dast \
-  --scan-type api --target openapi.json --options "-f openapi -O https://example.com" \
-  --container-mode \
-  --severity-threshold HIGH
+# API with login (10 min of attacks; use standard, extended or comprehensive for more)
+accuknox-aspm-scanner scan dast --scan-type api --target https://api.example.com --api-spec openapi.json \
+  --username user@example.com --password 'your-password'
 
-# Bring-your-own automation plan (plan.yaml in current dir)
-accuknox-aspm-scanner scan --skip-upload --keep-results dast \
-  --dast-plan ./plan.yaml \
-  --container-mode \
-  --severity-threshold HIGH
+# API with a ready-made token or API key
+accuknox-aspm-scanner scan dast --scan-type api --target https://api.example.com --api-spec openapi.json \
+  --password 'token'
+
+# Your own automation plan
+accuknox-aspm-scanner scan dast --dast-plan ./plan.yaml
 ```
 
-With AccuKnox upload — pass `--endpoint`/`--label`/`--token` explicitly, or `export` them once and
-omit the flags (both work identically):
+Credentials can be flags or exports. A flag wins over its variable; exports are safer, because flags
+show up in the process list and CI logs.
+
+| Flag | Export |
+|---|---|
+| `--login-url` | `DAST_LOGIN_URL` |
+| `--username` | `DAST_USERNAME` |
+| `--password` | `DAST_PASSWORD` |
+| `--logged-in-regex` | `DAST_LOGGED_IN_REGEX` |
+| `--logged-out-regex` | `DAST_LOGGED_OUT_REGEX` |
+| `--login-fallback-url` | `DAST_LOGIN_FALLBACK_URL` |
+| `--zst-script` | `DAST_ZST_SCRIPT` |
+| `--totp-secret` | `DAST_TOTP_SECRET` |
+
+To run locally without uploading: `scan --skip-upload --keep-results dast ...`.
+
+## On-prem
 
 ```bash
-export ACCUKNOX_ENDPOINT=cspm.accuknox.com
+export SCAN_IMAGE=registry.local/accuknox-dast:1.0.0
+accuknox-aspm-scanner scan dast --scan-type baseline --target https://app.internal
+```
+
+- The default image is `public.ecr.aws/k9v9d5v2/accuknox-dast`, in the version each CLI release was made with
+  (`aspm_cli/dast_runner/release.txt`).
+- Copy the DAST scanner image to your registry, or load it on the
+  machine with `docker save` / `docker load`. An image that is already present is used as it is, without
+  contacting a registry; run `docker pull` to update it.
+- `SCAN_IMAGE` applies to every scanner, so set it only for
+  the DAST scan.
+- Update checks are turned off, so no internet access is needed. This does not cover the quick scripts
+  (`--options` without login, or `--scan-type api` without `--api-spec`) or your own `--dast-plan`.
+- API behind an internal CA: set `REQUESTS_CA_BUNDLE` to your CA file and it is used in the container too.
+
+With AccuKnox upload — pass `--endpoint`/`--label`/`--token` explicitly, or `export` them once and
+omit the flags (both work identically). The endpoint is only needed when the token does not name the server, as on-prem:
+
+```bash
+export ACCUKNOX_ENDPOINT=cspm.example.com  # on-prem only
 export ACCUKNOX_LABEL=POC
 export ACCUKNOX_TOKEN=abcd1234
 
-accuknox-aspm-scanner scan dast \
-  --scan-type baseline --target https://example.com --options "-m 5" \
-  --container-mode \
-  --auth-url "https://example.com/login" \
-  --auth-username "user@example.com" \
-  --auth-password "your-password" \
-  --auth-login-fallback-url "https://example.com/account" \
-  --auth-logged-in-regex "user@example\.com"
+accuknox-aspm-scanner scan dast --scan-type baseline --target https://example.com
 ```
 
 `--endpoint`/`--label`/`--token` are **top-level `scan` flags** — they go *before* `dast`, not
-after. Everything else (`--scan-type`, `--target`, `--options`, `--dast-plan`, `--auth-*`, `--severity-threshold`,
-`--container-mode`) goes *after* `dast`.
+after. Everything else (`--scan-type`, `--target`, `--options`, `--dast-plan`, the login flags, `--severity-threshold`)
+goes *after* `dast`.
 
-## 1. Unauthenticated scan (`--scan-type baseline|full`)
+## 1. Web scan (`--scan-type`)
 
-The scan runs inside the container against `--target`; `--options` passes extra scanner options.
-
-```bash
-accuknox-aspm-scanner scan --skip-upload --keep-results dast \
-  --scan-type baseline --target https://example.com --options "-m 5" \
-  --container-mode \
-  --severity-threshold HIGH
-```
-
-- `baseline` = passive scan only (spider + passive rules). `full` adds an active scan.
-- `--target <url>` is required. `--options "-m <minutes>"` bounds how long the spider runs (the
-  default is 1 minute if omitted).
-- Report options (`-J`/`-r`/`-w`/`-x`) are stripped and replaced — the CLI always forces JSON output
-  to `results.json`, which `--severity-threshold` and upload both depend on.
-
-## 2. API scan against an OpenAPI/Swagger/SOAP/GraphQL definition (`--scan-type api`)
-
-The `api` scan type (unlike the other two) doesn't spider — it directly tests every operation the
-definition describes.
-
-```bash
-accuknox-aspm-scanner scan dast \
-  --scan-type api --target openapi.json --options "-f openapi -O https://example.com" \
-  --container-mode
-```
-
-- `--target` — the definition itself: a local file (put it in your current directory, it's
-  mounted into the container) or a URL. `openapi.json`, `soap`, and `graphql` are all valid.
-- `--options "-f openapi|soap|graphql"` — the definition format.
-- `--options "-O <url>"` — override host: the live site to actually test, when it differs from whatever
-  `servers`/`host` the definition itself declares.
-- `--options "--schema <url-or-file>"` — GraphQL schema location (GraphQL only).
-
-Verified end-to-end against a local Juice Shop instance with a small hand-written OpenAPI
-definition covering `/rest/products/search` and `/rest/user/whoami` — found a genuine HIGH-risk
-SQL Injection alert on the `q` search parameter, correctly exiting 1 under
-`--severity-threshold HIGH`.
-
-## 3. Authenticated scan (`--auth-*`)
-
-Use this when you just need username/password login without hand-writing YAML. Under the hood the
-CLI builds an automation plan using **browser-based authentication**: a real headless
-Firefox loads the login page and submits it, so this works for plain HTML forms *and* JS/SPA
-logins (React/Angular apps, e.g. OWASP Juice Shop) — not just simple form posts.
-
-```bash
-accuknox-aspm-scanner scan dast \
-  --scan-type baseline --target https://example.com --options "-m 5" \
-  --container-mode \
-  --auth-url "https://example.com/login" \
-  --auth-username "user@example.com" \
-  --auth-password "..." \
-  --auth-login-fallback-url "https://example.com/account" \
-  --auth-logged-in-regex "user@example\.com"
-```
-
-`--target` and `--options "-m ..."` still supply the target and spider duration; `--scan-type baseline`
-vs. `full` still decides passive-only vs. +activeScan, same as the unauthenticated flow.
-
-### Flags
-
-| Flag | Required | Meaning |
+| Type | What it does | Time |
 |---|---|---|
-| `--auth-url` | yes (with auth) | Login page URL, loaded in the headless browser |
-| `--auth-username` | yes (with auth) | Username / email |
-| `--auth-password` | yes (with auth) | Password |
-| `--auth-logged-in-regex` | no | Regex matched against a response to confirm login succeeded |
-| `--auth-logged-out-regex` | no | Regex matched against a response to confirm the session is unauthenticated |
-| `--auth-login-fallback-url` | no | Post-login page the scanner polls to verify the session is still valid (e.g. a "whoami"/account endpoint). Without it, the indicator regexes are matched against every response instead of a dedicated poll. |
+| `baseline` | Passive scan only | 5-10 min |
+| `standard` | Balances speed, depth and thoroughness | ~40 min |
+| `extended` | Additional checks for deeper analysis | ~80 min |
+| `comprehensive` | In-depth scan with maximum coverage | ~160 min |
 
-`--auth-url`/`--auth-username`/`--auth-password` are all-or-nothing. Session tracking (cookie or
-an auth-style header, e.g. a JWT) is handled automatically for browser-based auth — there is
-no separate "session header" flag to configure.
+Large applications can take longer: a `baseline` scan stops crawling after 20 minutes. The earlier type `full` still works.
+
+- `--target <url>`: this URL and what is below it is scanned. In a scan with login, other hosts of the same domain
+  that the app contacts while logging in, such as its API, are crawled and checked too, but not attacked.
+- `--include-url <url>` / `--exclude-url <url>` (repeatable): also scan, or leave out, a URL and what is
+  below it. Use `--include-url` to also attack an API on another host (`standard` and higher).
+- `--options "-m <minutes>"`: limits each crawl.
+
+`baseline` and `full` **with `--options`**, and without a login or `--include-url`/`--exclude-url`, run
+the scanner's own quick script as in earlier versions (1 minute crawl unless `-m` says otherwise).
+
+## 2. API scan (`--api-spec`)
+
+```bash
+accuknox-aspm-scanner scan dast \
+  --scan-type api --target https://api.example.com --api-spec openapi.json \
+  --username "user@example.com" --password "..."
+```
+
+- `--target`: base URL of the API. `--api-spec`: OpenAPI/Swagger definition, a file or a URL.
+- `--scan-type`: active scan time, `api` or `baseline` (10 min), `standard` (45) or
+  `extended`/`comprehensive` (180). All of them are active scans.
+- `--include-url` / `--exclude-url`: scan only, or leave out, these URLs.
+- Real record ids are read from the API with GET requests, so `/orders/{id}` is tested with an id that exists.
+- DELETE, PUT and PATCH operations are left out. `--api-allow-unsafe` adds them **and creates test
+  records**: never use it on production. POST operations are always sent.
+
+### Signing in
+
+The definition decides how the credentials are used, no extra configuration needed:
+
+| You give | What happens |
+|---|---|
+| username + password | Login request (the OAuth2 password URL or login operation in the definition, else `<target>/login`), then the returned token; HTTP Basic if the definition only has that |
+| password only | Used as a ready-made token, or as the API key |
+
+- `--login-url`: login endpoint, if it is not found from the definition.
+- `--api-username-field` / `--api-token-field`: field names, if they are not detected.
+- The token is renewed before it expires.
+- A browser (SSO) login at `<prefix>/oauth2/<provider>/login` is detected and used for `<prefix>/*`. If it
+  does not work, a warning is printed and that part is scanned without it.
+
+### SOAP, GraphQL, or without `--api-spec`
+
+Without `--api-spec`, `--target` is the definition and the scanner's own API script runs, without login:
+
+```bash
+accuknox-aspm-scanner scan dast \
+  --scan-type api --target openapi.json --options "-f openapi -O https://example.com"
+```
+
+`-f openapi|soap|graphql` is the format, `-O <url>` the live site to test, `--schema <url-or-file>` the
+GraphQL schema.
+
+## 3. Web scan with login
+
+A real headless Firefox logs in, so plain HTML forms and JS/SPA logins both work. The login is tested
+first: if it fails, the scan stops with the reason instead of scanning anonymously. Screenshots of the
+login, passed or failed, are saved in `dast-login-screenshots/`, replacing those of the previous scan.
+They can show account details and are not uploaded to AccuKnox.
+
+### Simple login (username and password)
+
+All six are required:
+
+| Flag | Meaning |
+|---|---|
+| `--login-url` | Login page |
+| `--username`, `--password` | Credentials |
+| `--logged-in-regex` | Text only a logged-in user sees, e.g. `Welcome` or `Dashboard` |
+| `--logged-out-regex` | Text only a logged-out user sees, e.g. `Login` or `Sign In` |
+| `--login-fallback-url` | Page after login that contains the logged-in text; it is checked for both during the scan |
+
+### Recorded login (`--zst-script`) and MFA
+
+Record the login with the AccuKnox DAST browser extension and give the `.zst` file, by path or by the start
+of its name: `--zst-script Codeberg` finds `Codeberg-2026-11-11-09-51-24.zst` in the current directory.
+The login page, username and password are read from it, so the simple login fields are not needed.
+Record the whole login, submit button included.
+
+If the recording types a one-time code, also give `--totp-secret`: the secret key of the authenticator app
+(shown when MFA is set up, often under "can't scan the QR code?"). The recording only holds a code that has
+expired; the key is not in it and cannot be read from it. `--totp-period`, `--totp-digits` and
+`--totp-algorithm` are for keys that differ from the usual 30 seconds, 6 digits and SHA1.
+
+A recording contains the password in clear text: do not commit it.
+
+Credentials are passed to the container over stdin, never written to the host, and removed from the
+report, as are session cookies and tokens.
 
 ### Worked example: OWASP Juice Shop
 
-This is the exact command verified against a local Juice Shop container
-(`docker run -p 3000:3000 bkimminich/juice-shop`) with a freshly registered test user:
+For a local Juice Shop container
+(`docker run -p 3000:3000 bkimminich/juice-shop`) and a registered test user:
 
 ```bash
 accuknox-aspm-scanner scan dast \
   --scan-type baseline --target http://host.docker.internal:3000 --options "-m 5" \
-  --container-mode \
   --severity-threshold HIGH \
-  --auth-url "http://host.docker.internal:3000/#/login" \
-  --auth-username "tester@example.com" \
-  --auth-password "Test1234!" \
-  --auth-login-fallback-url "http://host.docker.internal:3000/rest/user/whoami" \
-  --auth-logged-in-regex "tester@example\.com"
+  --login-url "http://host.docker.internal:3000/#/login" \
+  --username "tester@example.com" \
+  --password "Test1234!" \
+  --login-fallback-url "http://host.docker.internal:3000/rest/user/whoami" \
+  --logged-in-regex "tester@example\.com" --logged-out-regex '"user":\{\}'
 ```
 
 `host.docker.internal` resolves to the host machine from inside the scanner container on Docker
 Desktop; swap it for your real target when scanning a deployed app.
 
-### How to tell auth actually worked
+### Tuning
 
-A scan that "finds nothing" is ambiguous — did it authenticate and find nothing, or fail to log in
-and scan an anonymous session? Two ways to check:
+| Variable | Meaning |
+|---|---|
+| `DAST_AUTH_SCAN_TIMEOUT` | Seconds one login test may take (1800) |
+| `DAST_AUTH_PAGE_LOAD_WAIT_MS` | Wait before a recorded login types the TOTP code (60000) |
+| `DAST_API_MAX_SCAN_MINS`, `DAST_API_MAX_RULE_MINS` | Active scan limits of an API scan |
+| `DAST_API_DELAY_MS`, `DAST_API_THREADS` | Slow an API scan down |
+| `DAST_API_STRENGTH`, `DAST_API_THRESHOLD`, `DAST_API_SKIP_RULES` | Active scan rules of an API scan |
+| `DAST_API_TOKEN_REFRESH_MINS` | Renew the token this often instead of reading its expiry |
 
-1. Run with `DEBUG=TRUE` and look for `Automation plan succeeded!` near the end of the scanner output.
-   A verification failure (`loggedInRegex`/`loggedOutRegex`/poll not matching) surfaces as a job
-   error there.
-2. Check `results.json` for signs of an authenticated session — e.g. against Juice Shop, a real
-   login produces an `Information Disclosure - JWT in Browser localStorage` alert, since a JWT
-   only lands in local storage after a successful login.
-
-You may also see `[Fatal Error] :1:1: Content is not allowed in prolog.` in the scanner output during
-spidering — this is the scanner's own benign XML-parser noise on non-XML responses, not a scan failure.
+`DEBUG=TRUE` shows the scanner output, including which API operations were reached (`[COVERAGE]`).
 
 ## 4. Bring your own plan (`--dast-plan`)
 
-Use this for authenticated scans that need more than `--auth-*` gives you — `spiderAjax`,
+Use this for authenticated scans that need more than the login flags give you — `spiderAjax`,
 active-scan tuning, an auth method other than `browser`, multiple users, custom verification —
 by supplying an automation plan (YAML) directly. Unauthenticated scans don't need this:
 `--scan-type baseline|full|api` already covers them.
 
 ```bash
-accuknox-aspm-scanner scan dast --dast-plan ./plan.yaml --container-mode
+accuknox-aspm-scanner scan dast --dast-plan ./plan.yaml
 ```
 
 Start from [`docs/examples/dast-plan-template.yaml`](examples/dast-plan-template.yaml) — a
@@ -202,7 +235,7 @@ out to opt into deliberately.
 - Only the `report` job in your plan is overridden (pinned to `results.json`, `traditional-json`
   template) so `--severity-threshold` and upload keep working. Every other job runs as you wrote
   it.
-- `--dast-plan` and `--auth-*` are mutually exclusive.
+- `--dast-plan` and the login flags are mutually exclusive.
 
 ## Uploading results
 

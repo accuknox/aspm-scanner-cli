@@ -5,7 +5,7 @@ a = Analysis(
     ['aspm_cli/cli.py'],
     pathex=[],
     binaries=[],
-    datas=[('aspm_cli/certin/cert_in_rules.json', 'aspm_cli/certin'), ('aspm_cli/inference/header_map.json', 'aspm_cli/inference')],
+    datas=[('aspm_cli/certin/cert_in_rules.json', 'aspm_cli/certin'), ('aspm_cli/inference/header_map.json', 'aspm_cli/inference'), ('aspm_cli/dast_runner/*.py', 'aspm_cli/dast_runner'), ('aspm_cli/dast_runner/release.txt', 'aspm_cli/dast_runner')],
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},

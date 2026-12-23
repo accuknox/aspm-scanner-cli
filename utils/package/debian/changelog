@@ -1,3 +1,18 @@
+aspm-scanner-cli (0.17.5) unstable; urgency=medium
+
+  * DAST scans with login: simple login, recorded login (.zst), MFA codes (TOTP) and API login, given
+    as flags or DAST_* variables; login screenshots are saved
+  * DAST scan types standard, extended, comprehensive and api, next to baseline and full; DAST always
+    runs in the container
+  * DAST uses the AccuKnox scanner image by default, in the version of aspm_cli/dast_runner/release.txt;
+    SCAN_IMAGE still overrides it (on-prem)
+  * DAST scans with login also crawl the hosts of the same domain that the app uses, such as its API,
+    and warn when they find almost nothing behind the login
+  * With DEBUG=TRUE the DAST log is shown while the scan runs; --dast-plan no longer hangs at the end
+  * Align CLI, wheel, and package version metadata to 0.17.5
+
+ -- AccuKnox <accuknox@accuknox.com>  Wed, 23 Dec 2026 15:00:00 +0530
+
 aspm-scanner-cli (0.17.4) unstable; urgency=medium
 
   * --endpoint / ACCUKNOX_ENDPOINT are optional: when unset, the endpoint is read from the

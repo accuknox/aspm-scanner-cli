@@ -712,33 +712,34 @@ Upload uses `data_type=API`. Output is code2api JSON (`internal_apis`, `external
 Use for DAST scanning. Full guide, including authenticated scans and the automation plan
 format: [`docs/dast-scan.md`](docs/dast-scan.md).
 
-Required: `--scan-type` with `--target`, or `--dast-plan`.
+Required: `--scan-type` with `--target`, or `--dast-plan`. It runs in Docker; set `SCAN_IMAGE` to use your own registry (on-prem).
 
 Flags used after `dast`:
 
-- `--scan-type`: `baseline` (passive), `full` (active) or `api` (OpenAPI/SOAP/GraphQL)
-- `--target`: target URL (or API definition file for `api`)
-- `--options`: extra scanner options, e.g. `"-m 5"` (spider minutes) or `"-I"`
+- `--scan-type`: `baseline` (passive, 5-10 min), `standard` (~40 min), `extended` (~80), `comprehensive` (~160) or `api`
+- `--target`: target URL
+- `--include-url`, `--exclude-url`: change what is scanned (repeatable)
+- `--options`: extra scanner options, e.g. `"-m 5"` (crawl minutes)
 - `--severity-threshold`
-- `--container-mode` (required for `--auth-*` and `--dast-plan`)
-- `--dast-plan`: path to an automation plan (YAML) to run as-is instead of
-  `--scan-type`/`--auth-*` - full control over jobs. Mutually exclusive with `--auth-*`.
+- `--login-url`, `--username`, `--password`, `--logged-in-regex`, `--logged-out-regex`, `--login-fallback-url`: simple login (all six)
+- `--zst-script`: recorded login (`.zst`) instead; login page, username and password are read from it
+- `--totp-secret`: secret key of the authenticator app, for MFA
+- Each login flag can be exported instead: `DAST_USERNAME`, `DAST_PASSWORD`, `DAST_ZST_SCRIPT`, ...
+- `--api-spec`: scan an API from its OpenAPI/Swagger definition; `--username`/`--password` sign in to it
+- `--api-allow-unsafe`: also send DELETE/PUT/PATCH
+- `--dast-plan`: run your own automation plan (YAML) instead.
   Template: [`docs/examples/dast-plan-template.yaml`](docs/examples/dast-plan-template.yaml).
-- `--auth-url`, `--auth-username`, `--auth-password`: log in with a real headless browser before
-  spidering/scanning (works for plain HTML forms and JS/SPA logins like OWASP Juice Shop).
-- `--auth-logged-in-regex`, `--auth-logged-out-regex`, `--auth-login-fallback-url`: optional
-  session-verification settings for the authenticated flow above.
 
 Recommended example:
 
 ```bash
-accuknox-aspm-scanner scan --skip-upload --keep-results dast --scan-type baseline --target http://example.com/ --options "-I" --container-mode
+accuknox-aspm-scanner scan --skip-upload --keep-results dast --scan-type baseline --target http://example.com/ --options "-I"
 ```
 
 Container mode with AccuKnox upload:
 
 ```bash
-ACCUKNOX_ENDPOINT=cspm.accuknox.com ACCUKNOX_LABEL=POC ACCUKNOX_TOKEN=abcd1234 accuknox-aspm-scanner scan dast --scan-type baseline --target http://example.com/ --options "-I" --container-mode
+ACCUKNOX_ENDPOINT=cspm.accuknox.com ACCUKNOX_LABEL=POC ACCUKNOX_TOKEN=abcd1234 accuknox-aspm-scanner scan dast --scan-type baseline --target http://example.com/ --options "-I"
 ```
 
 Authenticated scan:
@@ -746,18 +747,26 @@ Authenticated scan:
 ```bash
 accuknox-aspm-scanner scan dast \
   --scan-type baseline --target https://example.com --options "-m 5" \
-  --container-mode \
-  --auth-url "https://example.com/login" \
-  --auth-username "user@example.com" \
-  --auth-password "..." \
-  --auth-login-fallback-url "https://example.com/account" \
-  --auth-logged-in-regex "user@example\.com"
+  --login-url "https://example.com/login" \
+  --username "user@example.com" \
+  --password "..." \
+  --login-fallback-url "https://example.com/account" \
+  --logged-in-regex "user@example\.com" --logged-out-regex "Sign In"
+```
+
+Authenticated API scan:
+
+```bash
+accuknox-aspm-scanner scan dast \
+  --scan-type api --target https://api.example.com --api-spec openapi.json \
+  --username "user@example.com" \
+  --password "..."
 ```
 
 Bring-your-own plan (see [`docs/dast-scan.md`](docs/dast-scan.md) for the full job reference):
 
 ```bash
-accuknox-aspm-scanner scan dast --dast-plan ./plan.yaml --container-mode
+accuknox-aspm-scanner scan dast --dast-plan ./plan.yaml
 ```
 
 ### SonarQube SAST Scan
@@ -1082,8 +1091,8 @@ accuknox-aspm-scanner scan --skip-upload --keep-results container --command "ima
 DAST with mirrored scanner image:
 
 ```bash
-export SCAN_IMAGE=registry.local/dast/scanner:2.16.1
-accuknox-aspm-scanner scan --skip-upload --keep-results dast --scan-type baseline --target http://example.com/ --options "-I" --container-mode
+export SCAN_IMAGE=registry.local/accuknox-dast:1.0.0
+accuknox-aspm-scanner scan --skip-upload --keep-results dast --scan-type baseline --target http://example.com/ --options "-I"
 ```
 
 SonarQube SAST against self-hosted SonarQube:
