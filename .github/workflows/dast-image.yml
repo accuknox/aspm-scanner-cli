@@ -1,0 +1,98 @@
+name: Publish DAST Scanner Image
+
+# Builds docker/dast.Dockerfile and pushes it to ECR Public with the version in aspm_cli/dast_runner/release.txt. To publish a new image,
+# raise that version and merge it to main. The CLI reads the same file for its default image, so release the CLI only after this
+# has published it (release.yml checks that). A published version is never replaced: customers pin these tags and mirror them.
+on:
+  push:
+    branches: [main]
+    paths: [aspm_cli/dast_runner/release.txt]
+  workflow_dispatch:  # to try again after a failed run
+
+concurrency: dast-image
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: public.ecr.aws/k9v9d5v2/accuknox-dast
+
+jobs:
+  build:
+    name: Build, scan a test site, push (${{ matrix.arch }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      matrix:
+        # Each on its own hardware: the build starts the scanner, which is too slow under emulation
+        include:
+          - { arch: amd64, os: ubuntu-24.04 }
+          - { arch: arm64, os: ubuntu-24.04-arm }
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: The version is valid and not published yet
+        run: |
+          VERSION=$(tr -d '[:space:]' < aspm_cli/dast_runner/release.txt)
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::aspm_cli/dast_runner/release.txt must hold a version like 1.0.0"; exit 1; }
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          if docker buildx imagetools inspect "$IMAGE:$VERSION" > /dev/null 2>&1; then
+            echo "::error::$IMAGE:$VERSION is already published. Use a new version."
+            exit 1
+          fi
+
+      - name: Build
+        run: docker build -t "$IMAGE:$VERSION-${{ matrix.arch }}" - < docker/dast.Dockerfile
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Scan a test site with the new image
+        env:
+          SCAN_IMAGE: ${{ env.IMAGE }}:${{ env.VERSION }}-${{ matrix.arch }}
+          DEBUG: 'TRUE'
+        run: |
+          python -m pip install -q .
+          mkdir site
+          echo '<html><body><a href="/two.html">two</a></body></html>' | tee site/index.html site/two.html
+          python -m http.server 8000 --directory site > /dev/null 2>&1 &
+          code=0
+          timeout 1500 accuknox-aspm-scanner scan --skip-upload --keep-results dast \
+            --scan-type baseline --target http://172.17.0.1:8000 || code=$?
+          # 1 also means "findings", so the report decides; anything else is a failed or hanging scan
+          [ "$code" -le 1 ] || { echo "::error::The scan failed with exit code $code"; exit 1; }
+          python -c "import json; assert json.load(open('results.json'))['site'], 'nothing was scanned'"
+
+      - name: Set up AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_DEV_ACCESS_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_DEV_SECRET_ID }}
+          aws-region: us-east-1
+
+      - name: Push
+        run: |
+          aws ecr-public get-login-password --region us-east-1 | docker login --username AWS --password-stdin public.ecr.aws/k9v9d5v2
+          docker push "$IMAGE:$VERSION-${{ matrix.arch }}"
+
+  publish:
+    name: Publish one tag for both architectures
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_DEV_ACCESS_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_DEV_SECRET_ID }}
+          aws-region: us-east-1
+
+      - name: Publish
+        run: |
+          VERSION=$(tr -d '[:space:]' < aspm_cli/dast_runner/release.txt)
+          aws ecr-public get-login-password --region us-east-1 | docker login --username AWS --password-stdin public.ecr.aws/k9v9d5v2
+          docker buildx imagetools create -t "$IMAGE:$VERSION" "$IMAGE:$VERSION-amd64" "$IMAGE:$VERSION-arm64"
+          echo "Published \`$IMAGE:$VERSION\`" >> "$GITHUB_STEP_SUMMARY"
