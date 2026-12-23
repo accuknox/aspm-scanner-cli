@@ -2,7 +2,9 @@ import argparse
 import glob
 import json
 import os
+import re
 import shlex
+from aspm_cli.dast_runner.common import is_regex
 from aspm_cli.dast_runner.zest import take_credentials
 from aspm_cli.scanners.base_scanner import BaseScanner
 from aspm_cli.utils.config import ConfigValidator
@@ -23,7 +25,7 @@ class DASTScanner(BaseScanner):
             metavar="{baseline,standard,extended,comprehensive,api}",  # "full" is an earlier type that keeps working
             help="Required with --target. baseline: passive only, 5-10 min. standard: balances speed and depth, ~40 min. "
                  "extended: additional checks, ~80 min. comprehensive: maximum coverage, ~160 min. api: scan an API, "
-                 "with --api-spec. All but baseline attack the target"
+                 "with --api-spec. All but baseline attack the target, and with --api-spec every type does"
         )
         parser.add_argument(
             "--severity-threshold",
@@ -48,10 +50,11 @@ class DASTScanner(BaseScanner):
         advanced = parser.add_argument_group("advanced")
         advanced.add_argument(
             "--include-url", action="append", default=[], metavar="URL",
-            help="Repeatable. Web app: also scan this URL. API: scan only these URLs"
+            help="Repeatable. Web app: also scan this URL. API: scan only these. A full URL or a path such as /v2"
         )
         advanced.add_argument(
-            "--exclude-url", action="append", default=[], metavar="URL", help="Repeatable. Leave this URL out of the scan"
+            "--exclude-url", action="append", default=[], metavar="URL", help="Repeatable. Leave this out of the scan: a full URL, a path such as /admin, or a regular expression "
+                 "such as '.*/admin.*'"
         )
         advanced.add_argument(
             "--options",
@@ -64,18 +67,7 @@ class DASTScanner(BaseScanner):
         advanced.add_argument("--totp-algorithm", choices=["SHA1", "SHA256", "SHA512"], default="SHA1")
         advanced.add_argument("--api-username-field", help="Login request field for the username, if it is not detected")
         advanced.add_argument("--api-token-field", help="Login response field with the token, if it is not detected")
-        advanced.add_argument(
-            "--api-allow-unsafe", action="store_true",
-            help="Also send DELETE/PUT/PATCH requests and create test records. Changes data: not for production"
-        )
-        advanced.add_argument(
-            "--dast-plan",
-            dest="zap_plan",
-            metavar="PLAN",
-            help="Run your own automation plan (YAML) instead of all of the above"
-        )
-        # Kept working but not advertised: the earlier plan flag, the raw command, and container mode (now the default).
-        parser.add_argument("--zap-plan", dest="zap_plan", help=argparse.SUPPRESS)
+        # Kept working but not advertised: the raw command, and container mode (now the default).
         parser.add_argument("--command", default="", help=argparse.SUPPRESS)
         parser.add_argument("--container-mode", action="store_true", help=argparse.SUPPRESS)
 
@@ -91,12 +83,12 @@ class DASTScanner(BaseScanner):
 
     @staticmethod
     def _runner_settings(args: argparse.Namespace):
-        """Settings for the scan runner, or None when the scanner's own script or a user plan does the scan."""
+        """Settings for the scan runner, or None when the scanner's own script does the scan."""
         names = (
             "username", "password", "login_url", "totp_secret", "zst_script",
             "logged_in_regex", "logged_out_regex", "login_fallback_url",
         )
-        if not args.dast_target:  # a user plan or a raw command: exported credentials are not meant for it
+        if not args.dast_target:  # a raw command: exported credentials are not meant for it
             if any(getattr(args, name) for name in names):
                 raise ValueError("The login options require --target and --scan-type.")
             return None
@@ -119,6 +111,18 @@ class DASTScanner(BaseScanner):
         if not target.startswith(("http://", "https://")):
             raise ValueError(f"--target must be a full URL such as https://example.com, got '{target}'.")
 
+        for flag, urls in (("--include-url", args.include_url), ("--exclude-url", args.exclude_url)):
+            for url in urls:
+                if not url.startswith(("http://", "https://", "/")) and not is_regex(url):
+                    raise ValueError(f"{flag} must be a full URL or a path that starts with /, got '{url}'.")
+                if is_regex(url):
+                    if flag == "--include-url" and not is_api and not url.lstrip("^").startswith("/"):
+                        raise ValueError(f"--include-url must be a URL or a path for a web app, got the expression '{url}'.")
+                    try:
+                        re.compile(url)
+                    except re.error as e:
+                        raise ValueError(f"{flag} '{url}' is not a valid regular expression: {e}") from None
+
         settings = {
             "target": target, "include": args.include_url, "exclude": args.exclude_url,
             "login_url": login_url, "username": username, "password": password,
@@ -130,7 +134,7 @@ class DASTScanner(BaseScanner):
                 raise ValueError("An API scan with login requires --password or DAST_PASSWORD.")
             is_url = args.api_spec.startswith(("http://", "https://"))
             return {
-                **settings, "kind": "api", "profile": scan_type, "safe_mode": not args.api_allow_unsafe,
+                **settings, "kind": "api", "profile": scan_type,
                 "username_field": args.api_username_field, "token_field": args.api_token_field,
                 "spec_url": args.api_spec if is_url else None,
                 "spec_text": None if is_url else DASTScanner._read(args.api_spec, "--api-spec"),
@@ -138,7 +142,7 @@ class DASTScanner(BaseScanner):
 
         recording = None
         if zst_script:
-            recording, recorded_username, recorded_password, has_code = DASTScanner._recording(zst_script)
+            recording, recorded_username, recorded_password, has_code = DASTScanner._recording(zst_script, username, password)
             settings["username"] = username = username or recorded_username
             settings["password"] = password = password or recorded_password
             if not (username and password):
@@ -167,14 +171,14 @@ class DASTScanner(BaseScanner):
         }
 
     @staticmethod
-    def _recording(name: str):
+    def _recording(name: str, username=None, password=None):
         """Load a recording by path or by name: "Codeberg" finds Codeberg-2026-11-11-09-51-24.zst."""
         found = [name] if os.path.isfile(name) else sorted(glob.glob(f"{glob.escape(name)}*.zst"))
         if len(found) != 1:
             problem = f"matches several files: {', '.join(found)}" if found else "was not found"
             raise ValueError(f"--zst-script '{name}' {problem}.")
         try:
-            return take_credentials(json.loads(DASTScanner._read(found[0], "--zst-script")))
+            return take_credentials(json.loads(DASTScanner._read(found[0], "--zst-script")), username, password)
         except (json.JSONDecodeError, AttributeError):
             raise ValueError(f"--zst-script '{found[0]}' is not a Zest recording (JSON).") from None
 
@@ -189,14 +193,12 @@ class DASTScanner(BaseScanner):
     @staticmethod
     def _in_container(args: argparse.Namespace, settings) -> bool:
         """Only a raw --command that is not one of the packaged scripts can run without the container."""
-        return bool(args.container_mode or settings or args.zap_plan or any(x in args.command for x in SCRIPTS.values()))
+        return bool(args.container_mode or settings or any(x in args.command for x in SCRIPTS.values()))
 
     def validate_config(self, args: argparse.Namespace, validator: ConfigValidator):
         args.command = self._command(args)
         settings = self._runner_settings(args)
-        validator.validate_dast_scan(
-            args.command, args.severity_threshold, self._in_container(args, settings), zap_plan=args.zap_plan
-        )
+        validator.validate_dast_scan(args.command, args.severity_threshold, self._in_container(args, settings))
 
     def run_scan(self, args: argparse.Namespace) -> tuple[int, str]:
         settings = self._runner_settings(args)
@@ -204,7 +206,6 @@ class DASTScanner(BaseScanner):
             args.command,
             args.severity_threshold,
             self._in_container(args, settings),
-            plan_file=args.zap_plan,
             runner_settings=settings,
         )
         return scanner.run()

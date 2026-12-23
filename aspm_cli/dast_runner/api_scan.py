@@ -8,13 +8,13 @@ from urllib.parse import urlparse
 import yaml
 
 from .api_auth import (
-    auth_warnings, bearer_url_regex, choose_auth, coverage_lines, create_records, detect_okta_login, fetch_bearer_token,
-    fix_path_prefix, harvest_ids, harvest_url, load_spec, redact_token, replacer_job, reset_paths, resolve_login_url,
-    scope_spec, skipped_rule_ids, static_auth, write_safe_spec,
+    auth_warnings, bearer_url_regex, choose_auth, coverage_lines, detect_okta_login, fetch_bearer_token,
+    fix_path_prefix, harvest_ids, harvest_url, load_spec, redact_token, refused_operations, replacer_job, reset_paths,
+    resolve_login_url, scope_spec, skipped_rule_ids, static_auth, write_safe_spec,
 )  # fmt: skip
 from .api_daemon import DaemonUnavailable, SsoLoginFailed, harvest_sso_ids, run_plan_with_token_refresh
 from .base_module import ModuleException, StatusCode
-from .common import WORK_DIR, finish_report, run_engine, scope_regexes
+from .common import WORK_DIR, finish_report, normal_url, run_engine, scope_regexes
 
 
 class ApiScan:
@@ -23,12 +23,12 @@ class ApiScan:
 
     def __init__(
         self, target, spec_url=None, spec_text=None, profile="baseline", include=None, exclude=None, login_url=None,
-        username=None, password=None, token_field=None, username_field=None, safe_mode=True, kind="api",
+        username=None, password=None, token_field=None, username_field=None, kind="api",
     ):  # fmt: skip
-        self.target_url, self.spec_url, self.spec_text, self.profile = target.rstrip("/"), spec_url, spec_text, profile
+        self.target_url, self.spec_url, self.spec_text, self.profile = normal_url(target).rstrip("/"), spec_url, spec_text, profile
         self.include, self.exclude, self.login_url = include or [], exclude or [], login_url
         self.username, self.password = username, password
-        self.token_field, self.username_field, self.safe_mode = token_field, username_field, safe_mode
+        self.token_field, self.username_field = token_field, username_field
         self.authentication = "auth" if password else "no_auth"
 
     def _api_max_scan_mins(self):
@@ -38,7 +38,7 @@ class ApiScan:
     def _in_scope(self, target_url):
         """Function telling whether a spec path is allowed by Include/Exclude Path, or None when neither is set."""
         include = [re.compile(r) for r in scope_regexes(self.include, target_url)]
-        exclude = [re.compile(r) for r in scope_regexes(self.exclude, target_url)]
+        exclude = [re.compile(r) for r in scope_regexes(self.exclude, target_url, any_host=True)]
         if not include and not exclude:
             return None
         base = target_url.rstrip("/")
@@ -122,7 +122,7 @@ class ApiScan:
         logout_paths = [".*[Ll]ogout.*", ".*[Ss]ign[-_]?out.*"]  # an active scan that logs out kills the session
         base = (target_url or "").rstrip("/")
         include_paths = scope_regexes(self.include, target_url)
-        exclude_paths = scope_regexes(self.exclude, target_url)
+        exclude_paths = scope_regexes(self.exclude, target_url, any_host=True)
         contexts = [
             {
                 "name": "api-context",
@@ -138,7 +138,8 @@ class ApiScan:
         scan_mins = {"api-context": max_scan_duration_in_mins}
         if okta:
             contexts.append(self._okta_context(base, okta, [*logout_paths, *exclude_paths]))
-            scan_mins = {name: max(5, max_scan_duration_in_mins // 2) for name in ("api-context", "okta-context")}
+            half = max(5, max_scan_duration_in_mins // 2) if max_scan_duration_in_mins else 0  # 0 is no limit
+            scan_mins = {name: half for name in ("api-context", "okta-context")}
 
         def active_scan(context):
             return {
@@ -164,7 +165,7 @@ class ApiScan:
                         for rule_id in [
                             *skipped_rule_ids(),
                             *([10104] if context == "okta-context" else []),
-                            *([90028] if self.safe_mode else []),  # Insecure HTTP Method: sends PUT, PATCH and DELETE itself
+                            90028,  # Insecure HTTP Method: sends PUT, PATCH and DELETE itself
                         ]
                     ],
                 },
@@ -269,8 +270,11 @@ class ApiScan:
                 line = line.replace(token, "[REDACTED]")
             return line
 
+        in_scope = self._in_scope(self.target_url)
         try:  # a spec whose paths do not match the API would make every request a 404
-            fixed_spec, path_note = fix_path_prefix(load_spec(openapi_spec_path), self.target_url, bearer_token)
+            fixed_spec, path_note = fix_path_prefix(
+                load_spec(openapi_spec_path), self.target_url, bearer_token, in_scope=in_scope,
+            )  # fmt: skip
         except Exception:  # noqa: BLE001 - only ever adds information
             fixed_spec, path_note = None, None
         if path_note:
@@ -280,8 +284,6 @@ class ApiScan:
             with open(openapi_spec_path, "w", encoding="utf-8") as f:
                 json.dump(fixed_spec, f, default=str)
 
-        safe_mode = self.safe_mode
-        in_scope = self._in_scope(self.target_url)
         known_ids = {}
         if os.environ.get("DAST_API_HARVEST_IDS", "1") != "0":
             try:
@@ -292,9 +294,6 @@ class ApiScan:
                         in_scope,
                     )  # the id harvest calls the spec's GET lists: not those outside the scope
                 known_ids = harvest_ids(id_spec, self.target_url, bearer_token)
-                if not safe_mode:
-                    made = create_records(id_spec, self.target_url, bearer_token, known_ids)
-                    print(f"[INFO] Created {made} record(s) with POST to get ids for the {{id}} routes")
                 print(
                     f"[INFO] Collected {sum(map(len, known_ids.values()))} real ids from the API to use as request values",
                 )
@@ -302,28 +301,14 @@ class ApiScan:
                 print(f"[WARN] Could not collect real ids ({type(e).__name__}); using placeholder ids")
         prepared_path = os.path.join(WORK_DIR, "spec-prepared.json")
         source_spec_path = openapi_spec_path
-        try:
-            removed = write_safe_spec(
-                openapi_spec_path,
-                prepared_path,
-                strip_unsafe=safe_mode,
-                known=known_ids,
-                in_scope=in_scope,
+        removed = write_safe_spec(openapi_spec_path, prepared_path, known=known_ids, in_scope=in_scope)
+        resets = reset_paths(load_spec(source_spec_path))
+        if resets:
+            print(
+                f"[INFO] Left out {', '.join(resets)}: it restores the API's data and would delete the records the scan uses",
             )
-            resets = reset_paths(load_spec(source_spec_path))
-            if resets:
-                print(
-                    f"[INFO] Left out {', '.join(resets)}: it restores the API's data and would delete the records the scan uses",
-                )
-            if safe_mode:
-                print(f"[INFO] API safe mode: removed {removed} DELETE/PATCH/PUT operations from the spec")
-            openapi_spec_path, is_url = prepared_path, False
-        except ModuleException:
-            if safe_mode or bearer_token:
-                raise  # safe mode and the sign-in both need to read the spec
-            # an old no-auth scan keeps working on a spec this code cannot read: ZAP's own parser may still import it
-            print("[WARN] The spec could not be prepared; ZAP imports it as given")
-            is_url = openapi_spec_path.startswith(("http://", "https://"))
+        print(f"[INFO] Left out {removed} DELETE/PATCH/PUT operations: the scan must not change or delete data")
+        openapi_spec_path, is_url = prepared_path, False
 
         report_path = os.path.join(WORK_DIR, "zap-report.json")
         config_path = None
@@ -366,13 +351,7 @@ class ApiScan:
                     for key, values in sso_ids.items():
                         merged = known_ids.setdefault(key, [])
                         merged.extend(v for v in values if v not in merged)
-                    write_safe_spec(
-                        source_spec_path,
-                        prepared_path,
-                        strip_unsafe=safe_mode,
-                        known=known_ids,
-                        in_scope=in_scope,
-                    )
+                    write_safe_spec(source_spec_path, prepared_path, known=known_ids, in_scope=in_scope)
                     print(
                         f"[INFO] Collected {sum(map(len, sso_ids.values()))} real ids from {okta['prefix']}/* as the SSO user",
                     )
@@ -381,7 +360,17 @@ class ApiScan:
                         f"[WARN] Could not collect real ids for {okta['prefix']}/* ({type(e).__name__}); using placeholder ids",
                     )
 
-        max_wait = (self._api_max_scan_mins() + 30) * 60
+        minutes = self._api_max_scan_mins()
+        max_wait = (minutes + 30) * 60 if minutes else float("inf")  # 0 is no limit
+        base_path = urlparse(self.target_url).path.rstrip("/")
+        answers = (0, 0, 0, 0)
+
+        def on_done(daemon):
+            nonlocal answers
+            spec, seen = load_spec(prepared_path), daemon.requests_seen()
+            print("\n".join(coverage_lines(spec, seen, base_path)))
+            answers = refused_operations(spec, seen, base_path)
+
         sso_retries = (
             1  # a browser login can time out once on a busy node; the same plan usually works on the second try
         )
@@ -408,15 +397,7 @@ class ApiScan:
                     max_wait,
                     tokens.append,
                     lambda line: self._echo(redact(line)),
-                    lambda daemon: print(
-                        "\n".join(
-                            coverage_lines(
-                                load_spec(prepared_path),
-                                daemon.requests_seen(),
-                                urlparse(self.target_url).path.rstrip("/"),
-                            ),
-                        ),
-                    ),
+                    on_done,
                     bearer_url_regex(self.target_url, okta["prefix"]) if okta else None,
                     watch_sso=f"{urlparse(self.target_url).path.rstrip('/')}{okta['prefix']}/" if okta else None,
                 )
@@ -463,6 +444,19 @@ class ApiScan:
 
         if not os.path.exists(report_path):
             raise ModuleException("The API scan stopped before it could write a report", StatusCode.FILE_ERROR)
+        refused, accepted, requested, unauthorized = answers
+        if unauthorized and unauthorized == requested:
+            raise ModuleException(
+                f"The API refused the credential: all {requested} operations that need it answered 401. "
+                "Check the token, API key or user, and what it may access.",
+                StatusCode.FIELD_VALUE_ERROR,
+            )
+        if refused > accepted:
+            print(
+                f"[WARN] {refused} of {requested} API operations answered only 401 or 403, so they were not really tested. "
+                "Check the token, API key or user, and what it may access.",
+                flush=True,
+            )
         for token in tokens:
             redact_token(report_path, token)
         finish_report(report_path, [self.target_url], (self.password,), bool(tokens))

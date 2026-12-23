@@ -5,7 +5,7 @@ import sys
 
 from .api_scan import ApiScan
 from .base_module import ModuleException
-from .common import WORK_DIR, run_engine
+from .common import WORK_DIR
 from .web_scan import WebScan
 
 
@@ -25,8 +25,6 @@ def main():
     settings = json.load(sys.stdin)
     remove_insights()
     os.makedirs(WORK_DIR, exist_ok=True)
-    if settings["kind"] == "plan":  # the user's own; it writes its report itself
-        sys.exit(run_engine(["zap.sh", "-cmd", "-autorun", settings["plan"]], lambda line: print(line, end="", flush=True)))
     scan = (ApiScan if settings["kind"] == "api" else WebScan)(**settings)
     try:
         scan.run()

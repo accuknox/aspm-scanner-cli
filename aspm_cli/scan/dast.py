@@ -5,13 +5,11 @@ import re
 import shlex
 import shutil
 import tempfile
-import uuid
 
-import yaml
 from colorama import Fore
 from aspm_cli.utils import config, docker_pull
 from aspm_cli.utils.subprocess_utils import utf8_text
-from aspm_cli.utils.docker_runtime import build_docker_run_prefix, docker_volume_mount
+from aspm_cli.utils.docker_runtime import build_docker_run_prefix
 from aspm_cli.utils.logger import Logger
 from aspm_cli.tool.manager import ToolManager
 
@@ -28,24 +26,19 @@ class DASTScanner:
     zap_image = os.getenv("SCAN_IMAGE") or default_dast_image()
     result_file = "results.json"
     container_workdir = "/zap/wrk"
-    plan_share = "/dast-runner"  # with a plan of the user's: a folder the container's user can always write to
     screenshot_dir = "dast-login-screenshots"
 
-    def __init__(self, command="", severity_threshold=None, container_mode=True, plan_file=None, runner_settings=None):
+    def __init__(self, command="", severity_threshold=None, container_mode=True, runner_settings=None):
         """
         :param command: Raw CLI args string for zap scripts, e.g. "zap-baseline.py -t <url> -I"
         :param severity_threshold: Minimum severity to fail on (LOW/MEDIUM/HIGH)
         :param container_mode: Currently only container mode is supported
-        :param plan_file: Path to a user-supplied ZAP Automation Framework plan (zap.yaml)
         :param runner_settings: Settings for aspm_cli/dast_runner; when given, it runs the scan instead of `command`
         """
         self.command = command
         self.severity_threshold = severity_threshold
         self.container_mode = container_mode
-        self.plan_file = plan_file
         self.runner_settings = runner_settings
-        # Unique, because it is deleted after the scan and must never be a file of the user's.
-        self.auth_plan_file = f"dast-plan-{uuid.uuid4().hex}.yaml"
 
     @staticmethod
     def _scrub(text):
@@ -66,27 +59,6 @@ class DASTScanner:
         for old, new in ((r"\bzaproxy@", "dast@"), (r"\bZAP\b", "DAST"), (r"\bzap\.log\b", "dast.log")):
             node = re.sub(old, new, node)
         return node
-
-    def _report_job(self):
-        return {
-            "type": "report",
-            "parameters": {
-                "template": "traditional-json",
-                "reportDir": self.plan_share,
-                "reportFile": os.path.splitext(self.result_file)[0],
-            },
-        }
-
-    def _write_user_plan(self):
-        """Load the user-supplied plan, swap in our own report job, write it for the container to mount."""
-        with open(self.plan_file, "r", encoding="utf-8") as f:
-            plan = yaml.safe_load(f)
-        if not isinstance(plan, dict) or "jobs" not in plan:
-            raise ValueError(f"'{self.plan_file}' does not look like a DAST automation plan (missing top-level 'jobs')")
-        plan["jobs"] = [job for job in plan["jobs"] if job.get("type") != "report"]
-        plan["jobs"].append(self._report_job())
-        with open(self.auth_plan_file, "w") as f:
-            yaml.safe_dump(plan, f, sort_keys=False)
 
     @classmethod
     def _stream(cls, cmd, settings):
@@ -122,7 +94,8 @@ class DASTScanner:
         # In the working directory, which the Docker daemon can already mount (also when the CLI itself is in a container).
         share = tempfile.mkdtemp(prefix=".dast-", dir=".")
         try:
-            os.chmod(share, 0o777)  # the container's user is not the one running the CLI
+            # the container's user is not the one running the CLI; sticky, so that no other user can swap the files in it
+            os.chmod(share, 0o1777)
             package = os.path.join(share, "dast_runner")
             os.mkdir(package)
             for name in os.listdir(RUNNER_DIR):
@@ -131,25 +104,19 @@ class DASTScanner:
                     os.chmod(os.path.join(package, name), 0o644)
             os.chmod(package, 0o755)
 
-            settings = self.runner_settings
-            if settings:
-                cmd = build_docker_run_prefix(workdir=self.container_workdir, host_path=share)
-            else:  # the user's own plan can use files of the working directory
-                settings = {"kind": "plan", "plan": f"{self.container_workdir}/{self.auth_plan_file}"}
-                cmd = build_docker_run_prefix(workdir=self.container_workdir)
-                cmd.extend([*docker_volume_mount(share, self.plan_share), "-e", f"PYTHONPATH={self.plan_share}"])
+            cmd = build_docker_run_prefix(workdir=self.container_workdir, host_path=share)
             cmd.extend(["-i", "-e", "PYTHONDONTWRITEBYTECODE=1", "-e", "PYTHONUNBUFFERED=1"])
             for name in sorted(os.environ):
                 if name.startswith(("DAST_API_", "DAST_AUTH_")):
                     cmd.extend(["-e", name])
             ca_bundle = os.getenv("REQUESTS_CA_BUNDLE")
-            if self.runner_settings and ca_bundle and os.path.isfile(ca_bundle):  # an internal CA, for the sign-in to an on-prem API
+            if ca_bundle and os.path.isfile(ca_bundle):  # an internal CA, for the sign-in to an on-prem API
                 shutil.copyfile(ca_bundle, os.path.join(share, "ca.pem"))
                 os.chmod(os.path.join(share, "ca.pem"), 0o644)
                 cmd.extend(["-e", f"REQUESTS_CA_BUNDLE={self.container_workdir}/ca.pem"])
             cmd.extend([self.zap_image, "python3", "-m", "dast_runner"])
             Logger.get_logger().debug(f"Running DAST scan: {self._scrub(' '.join(cmd))}")
-            result = self._stream(cmd, json.dumps(settings))
+            result = self._stream(cmd, json.dumps(self.runner_settings))
 
             report = os.path.join(share, os.path.basename(self.result_file))
             if os.path.exists(report):
@@ -172,7 +139,7 @@ class DASTScanner:
             is_recognized_script = any(
                 script in joined for script in ("zap-baseline.py", "zap-full-scan.py", "zap-api-scan.py")
             )
-            if (self.plan_file or self.runner_settings) and not self.container_mode:
+            if self.runner_settings and not self.container_mode:
                 raise NotImplementedError("This DAST scan requires --container-mode.")
 
             # A leftover report would be read (and uploaded) as this scan's result if the scan fails.
@@ -184,10 +151,6 @@ class DASTScanner:
                 Logger.get_logger().debug("Starting DAST scan...")
 
             if self.runner_settings:
-                cmd = None
-            elif self.plan_file:
-                Logger.get_logger().debug(f"DAST scan: running user-supplied plan '{self.plan_file}'.")
-                self._write_user_plan()
                 cmd = None
             else:
                 sanitized_args = self._build_dast_args(args, is_recognized_script)
@@ -233,10 +196,6 @@ class DASTScanner:
         except subprocess.CalledProcessError as e:
             Logger.get_logger().error(f"Error during DAST scan: {e}")
             raise
-        finally:
-            # A plan can hold login credentials in clear text.
-            if os.path.exists(self.auth_plan_file):
-                os.remove(self.auth_plan_file)
 
     def _build_dast_args(self, args, is_recognized_script):
         """

@@ -123,8 +123,8 @@ def choose_auth(spec, target_url, explicit_login_url=None, token_only=False):
 
     mode "login": POST the credentials to `login_url` (an explicit URL, else the OAuth2 password flow's token URL, else a
     login-like POST operation in the spec, else <target>/login); mode "basic": HTTP Basic from the same credentials;
-    mode "apikey": the password is the key, sent in the header the spec names; mode "token": no username was given, so the
-    password field is a ready-made token (sent in the spec's `Authorization` / API-key header, nothing to log in to).
+    mode "token": no username was given, so the password field is a ready-made token or API key (sent in the spec's
+    `Authorization` / API-key header, nothing to log in to).
     """
     base = (target_url or "").rstrip("/")
     schemes = spec_security(spec or {})
@@ -149,12 +149,9 @@ def choose_auth(spec, target_url, explicit_login_url=None, token_only=False):
     ]  # fmt: skip
     if candidates:
         return {**plan, "login_url": base + ("/login" if "/login" in candidates else candidates[0])}
-    for name, kind in kinds.items():
-        if kind == "basic":
-            return {**plan, "mode": "basic"}
-        if kind == "apikey_header":
-            return {**plan, "mode": "apikey", "header": schemes[name].get("name") or "X-API-Key"}
-    return {**plan, "login_url": base + "/login"}
+    if "basic" in kinds.values():
+        return {**plan, "mode": "basic"}
+    return {**plan, "login_url": base + "/login"}  # an account password is never sent as an API key
 
 
 def auth_warnings(plan, sso_found=False):
@@ -201,7 +198,7 @@ def login_body_keys(spec, login_url):
 
 
 def static_auth(plan, username, password):
-    """Basic / API-key / ready-made token credentials: nothing to log in to and nothing that refreshes."""
+    """Basic or ready-made token / API-key credentials: nothing to log in to and nothing that refreshes."""
     if plan["mode"] == "token":
         match = re.match(
             r"(?i)^(bearer|basic|token|jwt)\s+(.+)$",
@@ -211,9 +208,7 @@ def static_auth(plan, username, password):
             return AuthToken(match.group(2), match.group(1), plan["header"], False)
         scheme = "Bearer" if plan["header"].lower() == "authorization" else ""
         return AuthToken(password.strip(), scheme, plan["header"], False)
-    if plan["mode"] == "basic":
-        return AuthToken(base64.b64encode(f"{username}:{password}".encode()).decode(), "Basic", "Authorization", False)
-    return AuthToken(password, "", plan["header"], False)  # the password field holds the API key
+    return AuthToken(base64.b64encode(f"{username}:{password}".encode()).decode(), "Basic", "Authorization", False)
 
 
 def fetch_bearer_token(login_url, username, password, token_field=None, username_field=None, spec=None, grant=False):
@@ -289,6 +284,10 @@ def _find_token(data, keys, depth=0):
         return data.strip('"'), None
     if not isinstance(data, dict):
         return None, None
+    if depth == 0:
+        found = _known_token(data, keys[:1])  # the field the user named wins at any depth
+        if found[0]:
+            return found
     for key in keys:  # the known names first, then any other token-like field, then any JWT-looking value
         token = data.get(key) if key else None
         if isinstance(token, str) and token:
@@ -296,7 +295,7 @@ def _find_token(data, keys, depth=0):
     for name, value in data.items():
         if not (isinstance(value, str) and value):
             continue
-        if re.search(r"token|jwt|^authorization$", name, re.I) and not re.search(r"refresh|type|expire", name, re.I):
+        if re.search(r"token|jwt|^authorization$", name, re.I) and not re.search(r"refresh|type|expire|csrf|xsrf|device|push", name, re.I):
             return value, name
     for name, value in data.items():
         if isinstance(value, str) and _JWT_LIKE.match(value):
@@ -306,6 +305,17 @@ def _find_token(data, keys, depth=0):
             token, field = _find_token(value, keys, depth + 1) if isinstance(value, dict) else (None, None)
             if token:
                 return token, field
+    return None, None
+
+
+def _known_token(data, names, depth=0):
+    for name in names:
+        if name and isinstance(data.get(name), str) and data[name]:
+            return data[name], name
+    for value in data.values():
+        found = _known_token(value, names, depth + 1) if depth < 2 and isinstance(value, dict) else (None, None)
+        if found[0]:
+            return found
     return None, None
 
 
@@ -381,7 +391,7 @@ def bearer_url_regex(target_url, prefix):
 
     Limiting it to the API host also keeps the token away from the SSO provider the browser login passes through.
     """
-    return f"^{re.escape(target_url.rstrip('/'))}(?!{re.escape(prefix)}/).*"
+    return f"^{re.escape(target_url.rstrip('/'))}(?=[/?#]|$)(?!{re.escape(prefix)}/).*"  # not api.example.com.other.io
 
 
 def strip_unsafe_operations(spec):
@@ -432,6 +442,18 @@ def strip_reset_operations(spec):
     return paths
 
 
+class _SpecLoader(yaml.SafeLoader):
+    """Only true/false are booleans: an unquoted on, off, yes or no in a spec is a value of the API, such as an enum."""
+
+
+_BOOL = "tag:yaml.org,2002:bool"
+_SpecLoader.yaml_implicit_resolvers = {
+    first: [(tag, regex) for tag, regex in resolvers if tag != _BOOL]
+    for first, resolvers in yaml.SafeLoader.yaml_implicit_resolvers.items()
+}
+_SpecLoader.add_implicit_resolver(_BOOL, re.compile(r"^(?:true|True|TRUE|false|False|FALSE)$"), list("tTfF"))
+
+
 def load_spec(source):
     """Read an OpenAPI spec (JSON or YAML) from a URL or a local path."""
     if source.startswith(("http://", "https://")):
@@ -442,9 +464,12 @@ def load_spec(source):
         with open(source, encoding="utf-8") as f:
             text = f.read()
     try:
-        spec = yaml.safe_load(text)
-    except yaml.YAMLError:
-        spec = None
+        spec = json.loads(text)  # YAML does not allow the tabs that JSON files are often indented with
+    except ValueError:
+        try:
+            spec = yaml.load(text, Loader=_SpecLoader)  # noqa: S506 - a SafeLoader
+        except yaml.YAMLError:
+            spec = None
     if not isinstance(spec, dict) or not spec.get("paths"):
         # a site's web page (HTTP 200 for any URL) is the usual cause
         raise ModuleException(
@@ -489,10 +514,7 @@ def path_param_id(known, path, name):
     noun = (
         resource_noun(path[:at]) if name in ("id", "uuid", "guid") and at >= 0 else ""
     )  # the segment before THIS parameter
-    own = (
-        known.get(path[:at].rstrip("/").lower() + "#id") if at >= 0 else None
-    )  # a record this scan created under that very path
-    return (own or (known.get(noun + name) if noun else None) or known.get(name) or [None])[0]
+    return ((known.get(noun + name) if noun else None) or known.get(name) or [None])[0]
 
 
 def fill_uuid_examples(spec, known=None):
@@ -521,6 +543,8 @@ def fill_uuid_examples(spec, known=None):
                 filled = 1
         total = filled
         for key, child in node.items():
+            if key in ("example", "examples", "default", "enum"):
+                continue  # values of the API, not schemas: an "example" added inside one is sent as a field
             if key == "schema":
                 # a parameter's own "example" sits next to its schema, not inside it
                 total += walk(child, name=node.get("name"), has_example="example" in node)
@@ -595,75 +619,6 @@ def harvest_url(path, item, base_url, found):
     return url, query
 
 
-def _body_example(schema, schemas, known, name="", depth=0):
-    """A request-body value that passes validation: examples, enums, formats, real ids by field name, else a plain value."""
-    if "$ref" in schema and depth < 6:
-        schema = schemas.get(schema["$ref"].rsplit("/", 1)[-1]) or {}
-    if "example" in schema:
-        return schema["example"]
-    if schema.get("type") == "object" or "properties" in schema:
-        props = schema.get("properties") or {}
-        keys = schema.get("required") or list(props)
-        return {k: _body_example(props[k], schemas, known, k, depth + 1) for k in keys if k in props}
-    if schema.get("type") == "array":
-        return [_body_example(schema.get("items") or {}, schemas, known, name, depth + 1)]
-    if schema.get("format") == "uuid":
-        low = name.lower()
-        return (known.get(low) or known.get(low.replace("_", "")) or [EXAMPLE_UUID])[0]
-    value = _example_value(schema)
-    if value is None:
-        kind = schema.get("type")
-        kind = (
-            next((k for k in kind if k != "null"), None) if isinstance(kind, list) else kind
-        )  # OpenAPI 3.1: ["string", "null"]
-        value = {"integer": 1, "number": 1, "boolean": True}.get(kind, "scan" + os.urandom(3).hex())
-    if schema.get("format") == "email":
-        value = f"scan{os.urandom(3).hex()}@example.com"  # unique: an API may reject a second user with the same e-mail
-    return value
-
-
-def create_records(spec, base_url, token, found, max_calls=10, pause=0.3):
-    """POST one record to every collection (a path with both GET and POST, no path parameter) and keep the new ids.
-
-    Only used with safe mode off: it writes data. A path that also lists records is a collection; login, reset and flow
-    endpoints are not, so they are never called. Records with uuid fields (user_id) go last, so the ids they need exist.
-    The new id is stored under `<path>#id`, so `/secure/orders/{id}` gets a record of its own, not one of `/orders`.
-    """
-    schemas = ((spec or {}).get("components") or {}).get("schemas") or {}
-    headers = dict([auth_header(token)]) if token else {}
-    todo = []
-    for path, item in (spec.get("paths") or {}).items():
-        post = item.get("post") if isinstance(item, dict) else None
-        schema = (
-            (((post or {}).get("requestBody") or {}).get("content") or {}).get("application/json", {}).get("schema")
-        )
-        if schema and "{" not in path and isinstance(item.get("get"), dict) and not LOGIN_PATH.search(path):
-            todo.append((json.dumps(schema, default=str).count("uuid"), path, schema))
-    created = 0
-    for _, path, schema in sorted(todo, key=lambda t: t[0])[:max_calls]:
-        try:
-            resp = requests.post(
-                base_url.rstrip("/") + path,
-                json=_body_example(schema, schemas, found),
-                headers=headers,
-                timeout=15,
-                allow_redirects=False,
-            )
-            if 200 <= resp.status_code < 300:
-                fresh = {}
-                _collect_uuids(resp.json(), fresh, noun=resource_noun(path))
-                for key, ids in fresh.items():
-                    found[key] = ids + [i for i in found.get(key, []) if i not in ids]
-                own = (fresh.get("id") or [None])[0]
-                if own:
-                    found[path.rstrip("/").lower() + "#id"] = [own]
-                    created += 1
-        except Exception:  # noqa: BLE001 - one odd schema must not stop the other collections
-            pass
-        time.sleep(pause)
-    return created
-
-
 def harvest_ids(spec, base_url, token=None, max_calls=40, pause=0.3, rounds=2):
     """Call the spec's GET operations that need no (or already-known) ids and collect the uuids in their responses.
 
@@ -707,18 +662,19 @@ def _strip_repeat(path):
     return None
 
 
-def fix_path_prefix(spec, base_url, token=None, min_probes=3, max_probes=6, pause=0.3):
+def fix_path_prefix(spec, base_url, token=None, min_probes=3, max_probes=6, pause=0.3, in_scope=None):
     """Probe the spec's routes; when every one answers 404, try the usual prefix mistakes and keep the one the API answers.
 
     Returns (spec or None, message or None): the spec with its paths rewritten when a fix made routes answer, and a [WARN] line
     when something was changed or when nothing could be fixed. Only parameterless GETs are sent. Nothing changes unless the
-    probe proves the change helps; with fewer than `min_probes` routes, or when the host does not answer, it does nothing.
+    probe proves the change helps, and nothing outside `in_scope` is requested; with fewer than `min_probes` routes, or when the host does not answer, it does nothing.
     shortcut: a gateway that answers 401 for unknown routes hides the problem; upgrade by comparing against a random path.
     """
     base = base_url.rstrip("/")
     base_path = urlparse(base).path.rstrip("/")
     paths = spec.get("paths") or {}
     candidates = [p for p, item in paths.items() if isinstance(item, dict) and harvest_url(p, item, base, {})]
+    candidates = [p for p in candidates if not in_scope or in_scope(p)]
     if len(candidates) < min_probes:
         return None, None
     sample = candidates[:: max(1, len(candidates) // max_probes)][:max_probes]
@@ -729,7 +685,7 @@ def fix_path_prefix(spec, base_url, token=None, min_probes=3, max_probes=6, paus
         count = 0
         for path in sample:
             new = transform(path)
-            if new is None:
+            if new is None or (in_scope and not in_scope(new)):
                 continue
             try:
                 count += requests.get(base + new, headers=headers, timeout=15, allow_redirects=False).status_code != 404
@@ -785,8 +741,8 @@ def token_refresh_delay(token, now=None):
     return max(10.0, ttl - min(300.0, max(15.0, ttl * 0.15)))
 
 
-def coverage_lines(spec, seen, base_path="", max_listed=60):
-    """Summarise which spec operations ZAP reached. `seen` is [(METHOD, path, status)]; paths are printed as in the spec."""
+def operation_codes(spec, seen, base_path=""):
+    """(operations, {(METHOD, path): statuses in the order they came}) of a spec; `seen` is [(METHOD, path, status)]."""
     ops = []
     for path, item in (spec.get("paths") or {}).items():
         if isinstance(item, dict):
@@ -799,8 +755,29 @@ def coverage_lines(spec, seen, base_path="", max_listed=60):
     for method, request_path, status in seen:
         for op_method, path, rx in ops:
             if op_method == method and rx.match(request_path):
-                codes.setdefault((method, path), set()).add(status)
+                codes.setdefault((method, path), {})[status] = True
                 break
+    return ops, codes
+
+
+def refused_operations(spec, seen, base_path=""):
+    """(refused, answered 2xx, requested, refused with 401): the operations that need a sign-in, or all when the spec does not
+    say which do. 401 means the credential itself was refused; 403 can be a valid user who may not use that operation."""
+    _, codes = operation_codes(spec, seen, base_path)
+    protected = {
+        op: statuses for op, statuses in codes.items()
+        if spec["paths"][op[1]][op[0].lower()].get("security", spec.get("security"))
+    }  # fmt: skip
+    codes = protected or codes
+    accepted = [any(200 <= s < 300 for s in statuses) for statuses in codes.values()]
+    # the first request is the well-formed one; the attacks after it can get any answer
+    first = [0 if ok else next(iter(statuses)) for statuses, ok in zip(codes.values(), accepted)]
+    return sum(s in (401, 403) for s in first), sum(accepted), len(codes), first.count(401)
+
+
+def coverage_lines(spec, seen, base_path="", max_listed=60):
+    """Summarise which spec operations ZAP reached. `seen` is [(METHOD, path, status)]; paths are printed as in the spec."""
+    ops, codes = operation_codes(spec, seen, base_path)
     reached = [op for op in codes if any(200 <= s < 300 for s in codes[op])]
     failed = sorted(op for op in codes if op not in reached)
     missing = sorted((m, p) for m, p, _ in ops if (m, p) not in codes)
@@ -858,13 +835,13 @@ def scope_spec(spec, in_scope):
     return len(gone)
 
 
-def write_safe_spec(source, out_path, strip_unsafe=True, known=None, in_scope=None):
-    """Write a prepared copy of the spec (uuid examples filled, DELETE/PATCH/PUT removed unless strip_unsafe is off).
+def write_safe_spec(source, out_path, known=None, in_scope=None):
+    """Write a prepared copy of the spec (uuid examples filled, DELETE/PATCH/PUT removed).
 
     in_scope(path) keeps only the paths the Include/Exclude Path settings allow. Returns how many unsafe operations were removed.
     """
     spec = load_spec(source)
-    removed = strip_unsafe_operations(spec) if strip_unsafe else 0
+    removed = strip_unsafe_operations(spec)
     if in_scope:
         scope_spec(spec, in_scope)
     strip_reset_operations(spec)

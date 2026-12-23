@@ -17,16 +17,37 @@ EXIT_GRACE = 15  # seconds; the report is already written when a plan ends
 _MESSAGE_KEYS = {"request-header", "request-body", "response-header", "response-body"}
 
 
-def scope_regexes(urls, target):
-    """Regexes that match each URL and everything below it, but not a longer host or path name."""
-    scheme = urlparse(target).scheme
+def scope_regexes(urls, target, any_host=False):
+    """Regexes that match each URL and everything below it, but not a longer host or path name.
+
+    An entry is a URL, a path (/admin) or a regex (.*/admin.*). A path is below the target's host or below the target itself;
+    with `any_host` (for exclusions) it counts on every scanned host.
+    """
+    scheme, base = urlparse(target).scheme, urlparse(target).path.rstrip("/")
+    site = r"https?://[^/]+" if any_host else re.escape(origin(target))
     out = []
     for url in urls or []:
-        url = url.rstrip("*").rstrip("/")
-        if url:
-            url = url if url.startswith(("http://", "https://")) else f"{scheme}://{url}"
-            out.append(re.escape(url) + r"(?:[/?#].*)?")
+        flags = ""
+        if is_regex(url):
+            # (?i) stays in front of the host, and "/a.*|/b.*" stays one group behind it
+            flags, pattern = re.match(r"((?:\(\?[a-zA-Z]+\))?)\^?(.*)", url, re.S).groups()
+            is_path, pattern = pattern.startswith("/"), f"(?:{pattern})"
+        else:
+            url = url.rstrip("*").rstrip("/")
+            if not url:
+                continue
+            if not url.startswith(("http://", "https://", "/")):
+                url = f"{scheme}://{url}"
+            is_path = url.startswith("/")
+            pattern = re.escape(url if is_path else normal_url(url)).replace(r"\*", ".*")
+        prefixes = dict.fromkeys((site, site + re.escape(base))) if is_path else [""]
+        out += [f"{flags}{prefix}{pattern}(?:[/?#].*)?" for prefix in prefixes]
     return list(dict.fromkeys(out))
+
+
+def is_regex(url):
+    """Tell a regex from a URL, in which characters such as $, ( and + are normal."""
+    return url.startswith("^") or ".*" in url or "\\" in url
 
 
 def run_engine(args, echo, timeout=None):
@@ -67,19 +88,28 @@ def run_engine(args, echo, timeout=None):
 def origin(url):
     parts = urlparse(url)
     default = {"http": ":80", "https": ":443"}.get(parts.scheme, "")
-    host = parts.netloc.lower()
-    return f"{parts.scheme}://{host[: -len(default)] if default and host.endswith(default) else host}"
+    userinfo, at, host = parts.netloc.rpartition("@")  # a password in the URL keeps its case
+    host = host.lower()
+    return f"{parts.scheme}://{userinfo}{at}{host[: -len(default)] if default and host.endswith(default) else host}"
+
+
+def normal_url(url):
+    """The URL as the scanner reports it: lowercase host, no default port."""
+    parts = urlparse(url)
+    return origin(url) + url[len(f"{parts.scheme}://{parts.netloc}") :] if parts.scheme and parts.netloc else url
 
 
 def _redact(node, secrets, key=""):
-    """Only in recorded traffic: a short password could also be a word of a URL or a description."""
+    """In recorded traffic always. In the other fields (uri, evidence, otherinfo) only a secret of 8 characters or more:
+    a shorter password could also be a word of a URL or a description."""
     if isinstance(node, dict):
         return {k: _redact(v, secrets, k) for k, v in node.items()}
     if isinstance(node, list):
         return [_redact(v, secrets, key) for v in node]
-    if isinstance(node, str) and key in _MESSAGE_KEYS:
+    if isinstance(node, str):
         for secret in secrets:
-            node = node.replace(secret, "[REDACTED]")
+            if key in _MESSAGE_KEYS or len(secret) >= 8:
+                node = node.replace(secret, "[REDACTED]")
     return node
 
 

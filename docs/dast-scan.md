@@ -1,8 +1,7 @@
 # DAST Scan
 
 `accuknox-aspm-scanner scan dast` runs a dynamic scan against a live target: web applications and
-APIs, anonymous or logged in (including TOTP/MFA). Full control is available with your own
-automation plan (`--dast-plan`).
+APIs, anonymous or logged in (including TOTP/MFA).
 
 It runs in Docker; plan for about 4 GB of free memory, of which the scanner alone may use 3 GB.
 
@@ -31,9 +30,6 @@ accuknox-aspm-scanner scan dast --scan-type api --target https://api.example.com
 # API with a ready-made token or API key
 accuknox-aspm-scanner scan dast --scan-type api --target https://api.example.com --api-spec openapi.json \
   --password 'token'
-
-# Your own automation plan
-accuknox-aspm-scanner scan dast --dast-plan ./plan.yaml
 ```
 
 Credentials can be flags or exports. A flag wins over its variable; exports are safer, because flags
@@ -67,7 +63,7 @@ accuknox-aspm-scanner scan dast --scan-type baseline --target https://app.intern
 - `SCAN_IMAGE` applies to every scanner, so set it only for
   the DAST scan.
 - Update checks are turned off, so no internet access is needed. This does not cover the quick scripts
-  (`--options` without login, or `--scan-type api` without `--api-spec`) or your own `--dast-plan`.
+  (`--options` without login, or `--scan-type api` without `--api-spec`).
 - API behind an internal CA: set `REQUESTS_CA_BUNDLE` to your CA file and it is used in the container too.
 
 With AccuKnox upload — pass `--endpoint`/`--label`/`--token` explicitly, or `export` them once and
@@ -82,14 +78,14 @@ accuknox-aspm-scanner scan dast --scan-type baseline --target https://example.co
 ```
 
 `--endpoint`/`--label`/`--token` are **top-level `scan` flags** — they go *before* `dast`, not
-after. Everything else (`--scan-type`, `--target`, `--options`, `--dast-plan`, the login flags, `--severity-threshold`)
+after. Everything else (`--scan-type`, `--target`, `--options`, the login flags, `--severity-threshold`)
 goes *after* `dast`.
 
 ## 1. Web scan (`--scan-type`)
 
 | Type | What it does | Time |
 |---|---|---|
-| `baseline` | Passive scan only | 5-10 min |
+| `baseline` | Passive scan only (with `--api-spec` it attacks, like every API scan) | 5-10 min |
 | `standard` | Balances speed, depth and thoroughness | ~40 min |
 | `extended` | Additional checks for deeper analysis | ~80 min |
 | `comprehensive` | In-depth scan with maximum coverage | ~160 min |
@@ -99,7 +95,8 @@ Large applications can take longer: a `baseline` scan stops crawling after 20 mi
 - `--target <url>`: this URL and what is below it is scanned. In a scan with login, other hosts of the same domain
   that the app contacts while logging in, such as its API, are crawled and checked too, but not attacked.
 - `--include-url <url>` / `--exclude-url <url>` (repeatable): also scan, or leave out, a URL and what is
-  below it. Use `--include-url` to also attack an API on another host (`standard` and higher).
+  below it. Give a full URL or a path such as `/admin`. `--exclude-url` also takes a regular expression, such as
+  `'.*/admin.*'`, and a path counts on every scanned host. Use `--include-url` to also attack an API on another host (`standard` and higher).
 - `--options "-m <minutes>"`: limits each crawl.
 
 `baseline` and `full` **with `--options`**, and without a login or `--include-url`/`--exclude-url`, run
@@ -116,10 +113,11 @@ accuknox-aspm-scanner scan dast \
 - `--target`: base URL of the API. `--api-spec`: OpenAPI/Swagger definition, a file or a URL.
 - `--scan-type`: active scan time, `api` or `baseline` (10 min), `standard` (45) or
   `extended`/`comprehensive` (180). All of them are active scans.
-- `--include-url` / `--exclude-url`: scan only, or leave out, these URLs.
+- `--include-url` / `--exclude-url`: scan only, or leave out, these: full URLs, paths of the definition such as
+  `/admin`, or regular expressions. Nothing left out is requested, also not to prepare the scan.
 - Real record ids are read from the API with GET requests, so `/orders/{id}` is tested with an id that exists.
-- DELETE, PUT and PATCH operations are left out. `--api-allow-unsafe` adds them **and creates test
-  records**: never use it on production. POST operations are always sent.
+- DELETE, PUT and PATCH operations are never sent, so the scan does not change or delete existing data.
+  POST operations are always sent.
 
 ### Signing in
 
@@ -179,6 +177,9 @@ If the recording types a one-time code, also give `--totp-secret`: the secret ke
 expired; the key is not in it and cannot be read from it. `--totp-period`, `--totp-digits` and
 `--totp-algorithm` are for keys that differ from the usual 30 seconds, 6 digits and SHA1.
 
+A field typed before the username, such as a tenant or an organisation, is typed as recorded. If the login is
+then not recognised, also give `--username` and `--password`, so the scanner knows which fields they are.
+
 A recording contains the password in clear text: do not commit it.
 
 Credentials are passed to the container over stdin, never written to the host, and removed from the
@@ -209,33 +210,27 @@ Desktop; swap it for your real target when scanning a deployed app.
 |---|---|
 | `DAST_AUTH_SCAN_TIMEOUT` | Seconds one login test may take (1800) |
 | `DAST_AUTH_PAGE_LOAD_WAIT_MS` | Wait before a recorded login types the TOTP code (60000) |
-| `DAST_API_MAX_SCAN_MINS`, `DAST_API_MAX_RULE_MINS` | Active scan limits of an API scan |
+| `DAST_API_MAX_SCAN_MINS`, `DAST_API_MAX_RULE_MINS` | Active scan limits of an API scan in minutes; 0 is no limit |
 | `DAST_API_DELAY_MS`, `DAST_API_THREADS` | Slow an API scan down |
 | `DAST_API_STRENGTH`, `DAST_API_THRESHOLD`, `DAST_API_SKIP_RULES` | Active scan rules of an API scan |
 | `DAST_API_TOKEN_REFRESH_MINS` | Renew the token this often instead of reading its expiry |
 
 `DEBUG=TRUE` shows the scanner output, including which API operations were reached (`[COVERAGE]`).
 
-## 4. Bring your own plan (`--dast-plan`)
+### When a scan with login finds few pages
 
-Use this for authenticated scans that need more than the login flags give you — `spiderAjax`,
-active-scan tuning, an auth method other than `browser`, multiple users, custom verification —
-by supplying an automation plan (YAML) directly. Unauthenticated scans don't need this:
-`--scan-type baseline|full|api` already covers them.
+"Login succeeded" means the scanner signed in. It does not mean the application loaded for that account. Run
+the scan with `DEBUG=TRUE` and read these lines:
 
-```bash
-accuknox-aspm-scanner scan dast --dast-plan ./plan.yaml
-```
+| Line | What it shows |
+|---|---|
+| `Login step N (...)` | What the application requested at each login step and how it was answered. Queries and bodies are left out. An answer such as `500` or `403` after the last step means the application could not load its data for this account |
+| `Session handling: ...; logged-in check: ...` | How the scanner keeps the session and how it checks that it is still logged in |
+| `Login state during the scan, <host>: ...` | Per host: logins, failed logins, answers seen as logged in or logged out, and `401`/`403` answers |
+| `Job spiderAjax found N URLs` | Pages the browser crawl found. Below 5 after a login, the scan warns |
 
-Start from [`docs/examples/dast-plan-template.yaml`](examples/dast-plan-template.yaml) — a
-browser-authenticated context (spider + spiderAjax + passive scan), with `activeScan` commented
-out to opt into deliberately.
-
-- `--scan-type`/`--target` are not used in this mode — the plan's `env.contexts[].urls` supplies the target.
-- Only the `report` job in your plan is overridden (pinned to `results.json`, `traditional-json`
-  template) so `--severity-threshold` and upload keep working. Every other job runs as you wrote
-  it.
-- `--dast-plan` and the login flags are mutually exclusive.
+Then sign in by hand in a private browser window, which starts empty like the scanner's browser, or try another
+account. If the application calls an API on another domain, add it with `--include-url`.
 
 ## Uploading results
 

@@ -16,7 +16,7 @@ import yaml
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from aspm_cli.dast_runner import api_scan, common, web_scan
+from aspm_cli.dast_runner import api_auth, api_scan, common, web_scan, zest
 from aspm_cli.dast_runner.base_module import ModuleException
 from aspm_cli.dast_runner.web_scan import WebScan
 from aspm_cli.scan import dast
@@ -42,99 +42,13 @@ def test_api_scan_gets_json_report_enforced():
     assert sanitized[-2:] == ["-J", "results.json"]
 
 
-_CTFLEARN_PLAN = """
-env:
-  contexts:
-  - name: target-context
-    urls:
-    - 'https://ctflearn.com/'
-    includePaths:
-    - 'https://ctflearn.com/.*'
-  parameters:
-    failOnError: true
-    failOnWarning: false
-    progressToStdout: true
-jobs:
-- type: passiveScan-config
-  name: passiveScan-config
-  parameters:
-    disableAllRules: false
-    scanOnlyInScope: true
-  rules: []
-- type: spider
-  name: SpiderAsUser
-  parameters:
-    context: target-context
-    maxDuration: 10
-    maxChildren: 50
-    maxDepth: 5
-- type: spiderAjax
-  name: spiderAjax
-  parameters:
-    context: target-context
-    inScopeOnly: true
-    maxDuration: 10
-- type: passiveScan-wait
-  name: Wait for Passive Scan
-  parameters:
-    maxDuration: 5
-"""
-
-
-def _write_user_plan(scanner, plan_yaml):
-    cwd = os.getcwd()
-    tmp = tempfile.mkdtemp()
-    os.chdir(tmp)
-    try:
-        plan_path = os.path.join(tmp, "zap.yaml")
-        with open(plan_path, "w") as f:
-            f.write(plan_yaml)
-        scanner.plan_file = plan_path
-        scanner._write_user_plan()
-        with open(scanner.auth_plan_file) as f:
-            return yaml.safe_load(f)
-    finally:
-        os.chdir(cwd)
-
-
-def test_user_plan_unauth_comprehensive_scan_keeps_jobs_and_gets_our_report():
-    scanner = DASTScanner(container_mode=True)
-    plan = _write_user_plan(scanner, _CTFLEARN_PLAN)
-    assert "authentication" not in plan["env"]["contexts"][0]
-    job_types = [j["type"] for j in plan["jobs"]]
-    assert job_types == ["passiveScan-config", "spider", "spiderAjax", "passiveScan-wait", "report"]
-    report = [j for j in plan["jobs"] if j["type"] == "report"][0]["parameters"]
-    assert report["template"] == "traditional-json"
-    assert report["reportFile"] == "results"
-    assert report["reportDir"] == "/dast-runner"  # the working directory may not be writable for the container's user
-
-
-def test_user_plan_existing_report_job_is_replaced_not_duplicated():
-    scanner = DASTScanner(container_mode=True)
-    plan_yaml = _CTFLEARN_PLAN + "- type: report\n  parameters:\n    template: traditional-html\n"
-    plan = _write_user_plan(scanner, plan_yaml)
-    report_jobs = [j for j in plan["jobs"] if j["type"] == "report"]
-    assert len(report_jobs) == 1
-    assert report_jobs[0]["parameters"]["template"] == "traditional-json"
-
-
-def test_user_plan_rejects_non_plan_yaml():
-    scanner = DASTScanner(container_mode=True)
-    try:
-        _write_user_plan(scanner, "foo: bar\n")
-        assert False, "expected ValueError for a yaml file with no 'jobs' key"
-    except ValueError:
-        pass
-
-
-def test_validate_dast_scan_requires_command_or_plan():
+def test_validate_dast_scan_requires_a_target():
     validator = ConfigValidator(scantype="DAST", softfail=False, skip_upload=True)
-    validator.validate_dast_scan("", "HIGH", True, zap_plan="zap.yaml")
-    try:
+    with pytest.raises(ValueError):
         validator.validate_dast_scan("", "HIGH", True)
-        assert False, "expected ValueError when neither --command nor --zap-plan is given"
-    except ValueError:
-        pass
+    for removed in ("--dast-plan", "--zap-plan"):  # running an own plan is no longer supported
+        with pytest.raises(ValueError):
+            scanner_args("DAST", [removed, "plan.yaml"])
 
 
 def _run(scanner, report=None, stdout="", returncode=0, leftover=None):
@@ -144,7 +58,7 @@ def _run(scanner, report=None, stdout="", returncode=0, leftover=None):
     def fake_run(cmd, **kwargs):
         seen.update(cmd=cmd, input=kwargs.get("input"))
         folder = "."
-        if scanner.runner_settings or scanner.plan_file:
+        if scanner.runner_settings:
             folder = next(name for name in os.listdir(".") if name.startswith(".dast-"))
             seen["runner"] = os.listdir(os.path.join(folder, "dast_runner"))
         if report is not None:
@@ -189,20 +103,6 @@ def test_credentials_only_reach_the_container_over_stdin():
     assert "s3cret-Pass" not in " ".join(seen["cmd"])
     assert json.loads(seen["input"])["password"] == "s3cret-Pass"
     assert {"__main__.py", "web_scan.py", "api_scan.py"} <= set(seen["runner"])
-
-
-def test_user_plan_runs_in_the_runner_with_the_working_directory(tmp_path):
-    plan = tmp_path / "plan.yaml"
-    plan.write_text(_CTFLEARN_PLAN)
-    scanner = DASTScanner(severity_threshold="HIGH", plan_file=str(plan))
-    result, seen, files, _ = _run(scanner, report={"site": []})
-    assert result == (0, "results.json")
-    assert files == ["results.json"]  # neither the plan nor the runner is left behind
-    assert json.loads(seen["input"]) == {"kind": "plan", "plan": f"/zap/wrk/{scanner.auth_plan_file}"}
-    mounts = [seen["cmd"][i + 1] for i, arg in enumerate(seen["cmd"]) if arg == "-v"]
-    assert [m.rsplit(":", 1)[1] for m in mounts] == ["/zap/wrk", "/dast-runner"]
-    assert ".dast-" not in mounts[0] and ".dast-" in mounts[1]
-    assert "PYTHONPATH=/dast-runner" in seen["cmd"]
 
 
 def test_runner_requires_container_mode():
@@ -320,6 +220,7 @@ def test_a_login_scan_that_finds_almost_nothing_warns(tmp_path, monkeypatch, cap
     monkeypatch.setattr(web_scan, "finish_report", lambda *a: None)
     scan = WebScan("https://example.com", login_url="https://example.com/login" if login else None, username="u", password="p")
     monkeypatch.setattr(scan, "login", lambda: {"authentication": {}})
+    monkeypatch.setattr(scan, "follow_redirect", lambda: None)
     scan.run()
     assert ("[WARN] " in capsys.readouterr().out) is warns
 
@@ -335,7 +236,6 @@ def test_default_image_is_the_released_one(monkeypatch):
 @pytest.mark.parametrize("argv", [
     (*WEB, "--username", "u"),
     (*WEB, "--totp-secret", "ABC"),
-    ("--dast-plan", "plan.yaml", *LOGIN),
     ("--command", "zap-baseline.py -t https://example.com", *LOGIN),
     ("--target", "https://example.com"),
     ("--target", "https://example.com", "--api-spec", "openapi.json"),
@@ -356,7 +256,6 @@ def test_credentials_from_the_environment(monkeypatch):
         monkeypatch.setenv("DAST_" + flag[2:].upper().replace("-", "_"), value)
     assert _settings(*WEB) == _settings(*WEB, *LOGIN)
     assert _settings(*WEB, "--username", "flag-u")["username"] == "flag-u"  # a flag wins
-    assert _settings("--dast-plan", "plan.yaml") is None
 
 
 @pytest.fixture(autouse=True)
@@ -433,13 +332,14 @@ def test_totp_without_a_recording_gets_its_own_steps():
     assert [s["type"] for s in steps] == ["AUTO_STEPS", "TOTP_FIELD", "RETURN"]
 
 
-@pytest.mark.parametrize("safe", [True, False])
-def test_api_safe_mode_also_stops_the_rule_that_sends_put_and_delete(tmp_path, monkeypatch, safe):
+def test_api_scan_also_stops_the_rule_that_sends_put_and_delete(tmp_path, monkeypatch):
     monkeypatch.setattr(api_scan, "WORK_DIR", str(tmp_path))
-    path = api_scan.ApiScan("https://example.com", safe_mode=safe).create_apiscan_zap_config_yaml("https://example.com", "s")
+    path = api_scan.ApiScan("https://example.com").create_apiscan_zap_config_yaml("https://example.com", "s")
     with open(path) as f:
         scan = next(j for j in yaml.safe_load(f)["jobs"] if j["type"] == "activeScan")
-    assert (90028 in [r["id"] for r in scan["policyDefinition"]["rules"]]) is safe
+    assert 90028 in [r["id"] for r in scan["policyDefinition"]["rules"]]
+    with pytest.raises(ValueError):  # the option that sent them is gone
+        scanner_args("DAST", ["--scan-type", "api", "--target", "https://x.com", "--api-spec", "s.json", "--api-allow-unsafe"])
 
 
 def test_login_verification_and_scan_as_user():
@@ -449,11 +349,11 @@ def test_login_verification_and_scan_as_user():
     assert (verification["method"], verification["loggedInRegex"]) == ("poll", "hi")
     jobs = scan.scan_plan({"authentication": {}, "sessionManagement": {}})["jobs"]
     assert [j["type"] for j in jobs] == [
-        "passiveScan-config", "spider", "spiderAjax", "passiveScan-wait", "activeScan", "report"]
+        "passiveScan-config", "spider", "spiderAjax", "passiveScan-wait", "activeScan", "report", "report"]
     assert all(j["parameters"]["user"] == "dast-user" for j in jobs if j["type"] in ("spider", "spiderAjax", "activeScan"))
 
 
-def test_login_retries_with_cookies_when_no_session_is_detected(tmp_path, monkeypatch):
+def test_login_retries_with_cookies_when_no_session_is_detected(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(web_scan, "WORK_DIR", str(tmp_path))
     monkeypatch.setattr(web_scan, "OUTPUT_DIR", str(tmp_path))
     scan = WebScan("https://example.com", login_url="https://example.com/login", username="u", password="p")
@@ -461,7 +361,7 @@ def test_login_retries_with_cookies_when_no_session_is_detected(tmp_path, monkey
 
     def fake_run_plan(name, plan, timeout=None):
         methods.append(plan["env"]["contexts"][0]["sessionManagement"]["method"])
-        items = [{"key": "auth.summary.auth", "passed": methods[-1] == "cookie"}]
+        items = [{"key": "auth.summary.auth", "passed": methods[-1] == "cookie"}, {"key": "auth.summary.verif", "passed": False}]
         shots = [{"steps": [{"description": "URL Accessed", "screenshot": "cG5n"}, {"screenshot": "cG5n"}, {}]}]
         (tmp_path / "login.json").write_text(
             json.dumps({"summaryItems": items, "afEnv": yaml.safe_dump(plan), "diagnostics": shots}))
@@ -470,6 +370,7 @@ def test_login_retries_with_cookies_when_no_session_is_detected(tmp_path, monkey
     monkeypatch.setattr(scan, "_run_plan", fake_run_plan)
     assert scan.login()["sessionManagement"] == {"method": "cookie"}
     assert methods == ["autodetect", "cookie"]
+    assert "Session handling: cookie; logged-in check: autodetect ; not detected: verif" in capsys.readouterr().out
     assert sorted(p.name for p in tmp_path.glob("*.png")) == ["login-01.png", "login-02.png"]  # also when it passes
 
 
@@ -509,6 +410,26 @@ def test_hosts_the_app_uses_are_crawled_but_not_attacked(profile):
         assert [covers(jobs["activeScan"], h) for h in ("app", "mine", "api")] == [True, True, False]
 
 
+def test_login_requests_show_where_a_login_stops():
+    def message(request, answer="HTTP/1.1 200 OK"):
+        return {"requestHeader": f"{request} HTTP/1.1\r\nHost: x", "responseHeader": f"{answer}\r\nA: b" if answer else ""}
+
+    steps = [
+        {"id": 1, "description": "URL Accessed", "messages": [message("GET https://a.test/"), message("GET https://a.test/app.js")]},
+        {"id": 2, "description": "Click", "messages": [
+            message("POST https://api.a.test/mfa/verify?code=123456"), message("POST https://api.a.test/mfa/verify?code=123456"),
+            message("GET https://api.a.test/me", "HTTP/1.1 403 Forbidden"), message("GET https://a.test/chunk.js", "HTTP/1.1 404 Not Found"),
+            message("GET https://api.a.test/slow", ""), {}]},
+        {"id": 3, "description": "Nothing asked"},
+    ]
+    assert web_scan.login_requests({"diagnostics": [{"steps": steps}]}) == [
+        "[INFO] Login step 1 (URL Accessed): 200 GET https://a.test/",
+        "[INFO] Login step 2 (Click): 200 POST https://api.a.test/mfa/verify; 403 GET https://api.a.test/me; "
+        "404 GET https://a.test/chunk.js; no answer GET https://api.a.test/slow",
+    ]
+    assert web_scan.login_requests({}) == []
+
+
 def test_image_messages_do_not_name_the_engine():
     from unittest import mock
     module = importlib.import_module("aspm_cli.utils.docker_pull")  # aspm_cli.utils.docker_pull is also a function
@@ -540,6 +461,256 @@ def test_scope_does_not_match_longer_names():
     scope = re.compile(common.scope_regexes(["https://example.com/app/*"], "https://example.com")[0])
     assert all(scope.fullmatch(f"https://example.com/app{rest}") for rest in ("", "/", "/x?y=1", "?a", "#/login"))
     assert not any(scope.fullmatch(u) for u in ("https://example.com/apple", "https://example.com.evil.test/app"))
+
+
+@pytest.mark.parametrize("target, url, covered", [
+    ("http://h:3000/#/home", "http://h:3000/rest/user", True),
+    ("https://X.com", "https://x.com/a", True),
+    ("https://x.com:443/app?tab=1", "https://x.com/app/b", True),
+    ("https://x.com:8443", "https://x.com/a", False),
+    ("https://app.example.ai", "https://app.example.ai", True),
+    ("https://app.example.ai", "https://app.example.ai/logo.ai", False),
+    ("https://x.com", "https://x.com/logout", False),
+    ("https://x.com", "https://x.com/login?action=logout", False),
+    ("https://x.com", "https://x.com/login?post_logout_redirect_uri=a", True),
+    ("https://x.com", "https://x.com/account/Sign-Out?x=1", False),
+    ("https://x.com", "https://x.com/doLogout", False),
+    ("https://x.com", "https://x.com/catalog-offers/1", True),
+    ("https://x.com", "https://x.com/blog-outline", True),
+])
+def test_what_a_login_scan_covers(target, url, covered):
+    context = WebScan(target, login_url=f"{target}/login", username="u", password="p").scan_plan({"a": 1})["env"]["contexts"][0]
+    matches = [any(re.fullmatch(p, url) for p in context[key]) for key in ("includePaths", "excludePaths")]
+    assert (matches == [True, False]) is covered
+
+
+@pytest.mark.parametrize("entry, target, url, matches", [
+    ("/admin", "https://x.com", "https://x.com/admin/users?a=1", True),
+    ("/admin/", "https://x.com:443", "https://x.com/admin", True),
+    ("/admin", "https://x.com", "https://x.com/administrator", False),
+    ("/admin", "https://x.com", "https://api.x.com/admin", True),  # a path is left out on every scanned host
+    ("/admin", "https://x.com/app", "https://x.com/app/admin", True),
+    ("/admin", "https://x.com/app", "https://x.com/admin", True),
+    ("/admin/*", "https://x.com", "https://x.com/admin/a", True),
+    ("/users/*/edit", "https://x.com", "https://x.com/users/7/edit", True),
+    (".*/admin.*", "https://x.com", "https://x.com/v1/administrator", True),
+    ("/admin.*|/billing.*", "https://x.com", "https://x.com/billing/a", True),
+    ("(?i)/admin.*", "https://x.com", "https://x.com/ADMIN/a", True),
+    (r"^/v\d+/admin", "https://x.com", "https://x.com/v2/admin/a", True),
+    (r"https://x\.com/v\d", "https://x.com", "https://x.com/v2/a", True),
+    ("/odata/$metadata", "https://x.com", "https://x.com/odata/$metadata", True),
+    ("https://x.com/admin", "https://x.com", "https://x.com/admin/a", True),
+    ("/", "https://x.com", "https://x.com/a", False),
+])
+def test_what_an_exclusion_matches(entry, target, url, matches):
+    regexes = common.scope_regexes([entry], target, any_host=True)
+    assert any(re.fullmatch(r, url) for r in regexes) is matches
+    in_web_scan = WebScan(target, exclude=[entry]).scan_plan()["env"]["contexts"][0]["excludePaths"]
+    assert any(re.fullmatch(r, url) for r in in_web_scan) is matches
+
+
+def test_an_included_path_stays_on_the_target():
+    regexes = common.scope_regexes(["/v2"], "https://x.com/app")
+    assert [any(re.fullmatch(r, u) for r in regexes) for u in ("https://x.com/v2/a", "https://api.x.com/v2")] == [True, False]
+
+
+@pytest.mark.parametrize("option, value, message", [
+    ("--exclude-url", "admin", "starts with /"), ("--exclude-url", ".*(admin", "not a valid regular expression"),
+    ("--include-url", "https://.*x.com", "must be a URL or a path")])
+def test_scope_entries_that_would_match_nothing_are_refused(option, value, message):
+    with pytest.raises(ValueError, match=message):
+        _settings(*WEB, option, value)
+
+
+def test_exclusions_follow_a_redirect(monkeypatch):
+    response = mock.MagicMock(url="https://x.com/", history=[SimpleNamespace(url="http://x.com/")])
+    response.__enter__.return_value = response
+    monkeypatch.setattr(web_scan.requests, "get", lambda *a, **k: response)
+    scan = WebScan("http://x.com", include=["/v2"], exclude=["http://X.com/admin", "/private", "https://[^/]+/old.*"])
+    scan.follow_redirect()
+    context = scan.scan_plan()["env"]["contexts"][0]
+    assert any(re.fullmatch(r, "https://x.com/v2") for r in context["includePaths"])
+    for path in ("admin", "private"):
+        assert any(re.fullmatch(r, f"https://x.com/{path}") for r in context["excludePaths"])
+
+
+@pytest.mark.parametrize("include, exclude", [([], ["/admin"]), (["/items", "/orders", "/users"], [])])
+def test_the_prefix_probe_stays_in_scope(monkeypatch, include, exclude):
+    asked = []
+    monkeypatch.setattr(api_auth.requests, "get", lambda url, **k: asked.append(url) or SimpleNamespace(status_code=404))
+    spec = {"paths": {p: {"get": {}} for p in ("/admin/a", "/admin/b", "/items", "/orders", "/users")}}
+    in_scope = api_scan.ApiScan("https://x.com/v1", include=include, exclude=exclude)._in_scope("https://x.com/v1")
+    api_auth.fix_path_prefix(spec, "https://x.com/v1", pause=0, in_scope=in_scope)
+    assert sorted(asked) == [f"https://x.com/v1/{p}" for p in ("items", "orders", "users")]
+
+
+def test_login_state_of_the_scan_is_printed(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(web_scan, "WORK_DIR", str(tmp_path))
+    WebScan._print_login_state()  # no file: nothing to say
+    stats = [{"key": "stats.auth.state.loggedout", "scope": "site", "site": "https://api.x.com", "value": 7},
+             {"key": "stats.auth.success", "scope": "site", "site": "https://api.x.com", "value": 2},
+             {"key": "stats.spider.started", "scope": "global", "value": 1}]
+    (tmp_path / "scan-login.json").write_text(json.dumps({"statistics": stats}))
+    WebScan._print_login_state()
+    assert capsys.readouterr().out == "[INFO] Login state during the scan, https://api.x.com: logged out 7, logins 2\n"
+    templates = [[j["parameters"].get("template") for j in WebScan("https://x.com").scan_plan(context)["jobs"] if j["type"] == "report"]
+                 for context in (None, {"a": 1})]
+    assert templates == [["traditional-json-plus"], ["traditional-json-plus", "auth-report-json"]]
+
+
+def test_logout_is_only_left_out_with_a_login():
+    paths = WebScan("https://x.com").scan_plan()["env"]["contexts"][0]["excludePaths"]
+    assert not any(re.fullmatch(p, "https://x.com/logout") for p in paths)
+
+
+@pytest.mark.parametrize("hops, added, warns", [
+    (["https://example.com/app"], [], False),
+    (["http://example.com/app", "https://example.com/app", "https://www.example.com/app/"],
+     ["https://example.com/app", "https://www.example.com/app"], False),
+    (["http://example.com/app", "https://other.test/"], [], True),
+    (["http://localhost:3000", "http://localhost:8080/realms/x/login"], [], True),  # a sign-in server on another port
+])
+def test_redirects_of_the_same_site_are_scanned(monkeypatch, capsys, hops, added, warns):
+    response = mock.MagicMock(url=hops[-1], history=[SimpleNamespace(url=u) for u in hops[:-1]])
+    response.__enter__.return_value = response
+    monkeypatch.setattr(web_scan.requests, "get", lambda *a, **k: response)
+    scan = WebScan(hops[0])
+    scan.follow_redirect()
+    assert scan.include == added
+    assert ("[WARN] " in capsys.readouterr().out) is warns
+
+
+def test_target_that_does_not_answer_is_left_to_the_scan(monkeypatch):
+    monkeypatch.setattr(web_scan.requests, "get", mock.Mock(side_effect=web_scan.requests.ConnectionError))
+    scan = WebScan("http://example.com")
+    scan.follow_redirect()
+    assert scan.include == []
+
+
+def test_refused_operations():
+    get = {"get": {}}
+    spec = {"security": [{"b": []}], "paths": {"/a": get, "/b": get, "/health": {"get": {"security": []}}}}
+    seen = [("GET", "/a", 401), ("GET", "/b", 403), ("GET", "/health", 200)]
+    assert api_auth.refused_operations(spec, seen) == (2, 0, 2, 1)
+    assert api_auth.refused_operations(spec, [*seen, ("GET", "/a", 200)]) == (1, 1, 2, 0)
+    assert api_auth.refused_operations({"paths": spec["paths"]}, seen) == (2, 1, 3, 1)  # the spec does not say what needs a login
+    assert api_auth.refused_operations(spec, [*seen, ("GET", "/a", 500)]) == (2, 0, 2, 1)  # an attack's answer changes nothing
+    assert api_auth.refused_operations(spec, [("GET", "/a", 404), ("GET", "/a", 401)]) == (0, 0, 1, 0)
+    assert api_auth.refused_operations(spec, []) == (0, 0, 0, 0)
+
+
+@pytest.mark.parametrize("statuses, minutes, outcome", [
+    ((401, 401), None, "refused"), ((401, 401, 200), None, "warns"), ((403, 401), None, "warns"), ((200, 200), "0", "clean")])
+def test_api_scan_with_a_refused_credential(tmp_path, monkeypatch, capsys, statuses, minutes, outcome):
+    monkeypatch.setattr(api_scan, "WORK_DIR", str(tmp_path))
+    monkeypatch.setenv("DAST_API_HARVEST_IDS", "0")
+    if minutes:
+        monkeypatch.setenv("DAST_API_MAX_SCAN_MINS", minutes)
+    waits = []
+
+    def engine(config, login, max_wait, on_token, on_line, on_done, *a, **k):
+        waits.append(max_wait)
+        on_done(mock.Mock(requests_seen=lambda: [("GET", f"/p{i}", s) for i, s in enumerate(statuses)]))
+        (tmp_path / "zap-report.json").write_text("{}")
+        return {}
+
+    finished = mock.Mock()
+    monkeypatch.setattr(api_scan, "run_plan_with_token_refresh", engine)
+    monkeypatch.setattr(api_scan, "finish_report", finished)
+    spec = {"openapi": "3.0.0", "info": {"title": "x", "version": "1"},
+            "components": {"securitySchemes": {"b": {"type": "http", "scheme": "bearer"}}}, "security": [{"b": []}],
+            "paths": {f"/p{i}": {"get": {"responses": {"200": {"description": "ok"}}}} for i in range(len(statuses))}}
+    scan = api_scan.ApiScan("http://127.0.0.1:9", spec_text=json.dumps(spec), password="token", login_url="http://127.0.0.1:9/login")
+    if outcome == "refused":
+        with pytest.raises(ModuleException, match="refused the credential"):
+            scan.run()
+    else:
+        scan.run()
+    assert finished.called is (outcome != "refused")
+    assert ("API operations answered only" in capsys.readouterr().out) is (outcome == "warns")
+    assert waits == [float("inf") if minutes else 40 * 60]
+
+
+def test_login_token_is_found_at_any_depth():
+    nested = {"csrfToken": "c", "data": {"accessToken": "real"}}
+    assert api_auth._find_token(nested, (None, *api_auth.TOKEN_KEYS)) == ("real", "accessToken")
+    assert api_auth._find_token({"token": "t", "data": {"mine": "m"}}, ("mine", *api_auth.TOKEN_KEYS)) == ("m", "mine")
+    assert api_auth._find_token({"token": "t", "user": {"access_token": "x"}}, (None, *api_auth.TOKEN_KEYS)) == ("t", "token")
+    assert api_auth._find_token({"csrfToken": "c"}, (None, *api_auth.TOKEN_KEYS)) == (None, None)
+    top = {"authToken": "real", "user": {"token": "push"}}  # a token of the response itself beats one inside it
+    assert api_auth._find_token(top, (None, *api_auth.TOKEN_KEYS)) == ("real", "authToken")
+    assert common.normal_url("https://Admin:PaSS@Example.com:443/App") == "https://Admin:PaSS@example.com/App"
+
+
+@pytest.mark.parametrize("codes, wait", [(["123 456"], False), (["123-456"], False), (list("123456"), True), (["123456"], False)])
+def test_recorded_codes_are_recognised(codes, wait):
+    def typed(element, value):
+        return {"elementType": "ZestClientElementSendKeys", "type": "id", "element": element, "value": value}
+
+    statements = [{"elementType": "ZestClientLaunch", "url": "https://x.com/login"}, typed("user", "u"), typed("pw", "p")]
+    for i, code in enumerate(codes):
+        statements += [typed(f"code{i}", code), *([{"elementType": "ZestClientWaitForMsec", "value": 10}] if wait else [])]
+    recording, user, password, has_code = zest.take_credentials({"statements": statements})
+    assert (user, password, has_code) == ("u", "p", True)
+    steps = zest.ZestLogin("u", "p", None, "SECRET").zest_to_steps(recording)
+    assert [s["type"] for s in steps].count("TOTP_FIELD") == 1
+    assert "CUSTOM_FIELD" not in [s["type"] for s in steps]
+
+
+@pytest.mark.parametrize("elements, given", [
+    (("org", "email", "password", "passcode"), (None, None)),  # the password field is named
+    (("f1", "f2", "f3", "f4"), ("bob", "S3cret")),  # fields named by position: the given login tells which they are
+])
+def test_a_field_before_the_username_stays_as_recorded(elements, given):
+    statements = [{"elementType": "ZestClientElementSendKeys", "type": "id", "element": e, "value": v}
+                  for e, v in zip(elements, ("acme", "bob", "S3cret", "123456"))]
+    recording, user, password, has_code = zest.take_credentials({"statements": statements}, *given)
+    assert (user, password, has_code) == ("bob", "S3cret", True)
+    assert [s["value"] for s in recording["statements"]] == ["acme", "{dastUser}", "{dastPass}", "123456"]
+
+
+def test_api_login_is_not_guessed_wrongly():
+    key_only = {"security": [{"k": []}], "paths": {"/a": {"get": {}}},
+                "components": {"securitySchemes": {"k": {"type": "apiKey", "in": "header", "name": "X-Key"}}}}
+    assert api_auth.choose_auth(key_only, "https://x.com")["mode"] == "login"  # a username was given: no API key
+    assert api_auth.choose_auth(key_only, "https://x.com", token_only=True)["header"] == "X-Key"
+    answer = {"deviceToken": "d", "pushToken": "p", "authToken": "real"}
+    assert api_auth._find_token(answer, (None, *api_auth.TOKEN_KEYS)) == ("real", "authToken")
+    regex = api_auth.bearer_url_regex("https://api.example.com", "/v2")
+    urls = ("https://api.example.com/v1/a", "https://api.example.com", "https://api.example.com.evil.io/v1", "https://api.example.com/v2/a")
+    assert [bool(re.match(regex, u)) for u in urls] == [True, True, False, False]
+
+
+def test_spec_values_are_read_as_written(tmp_path):
+    tabs = tmp_path / "tabs.json"
+    tabs.write_text('{\n\t"paths": {"/a": {}}\n}')
+    assert api_auth.load_spec(str(tabs)) == {"paths": {"/a": {}}}
+    words = tmp_path / "words.yaml"
+    words.write_text("paths: {/a: {get: {parameters: [{name: m, schema: {enum: [on, off, yes, no], default: true}}]}}}")
+    schema = api_auth.load_spec(str(words))["paths"]["/a"]["get"]["parameters"][0]["schema"]
+    assert schema == {"enum": ["on", "off", "yes", "no"], "default": True}
+    body = {"schema": {"type": "object"}, "example": {"name": "n", "default": "dark", "minimum": 3},
+            "examples": {"one": {"value": {"format": "email"}}}}
+    spec = {"paths": {"/a": {"post": {"requestBody": {"content": {"application/json": body}}}}}}
+    before = json.dumps(body["example"]) + json.dumps(body["examples"])
+    api_auth.fill_uuid_examples(spec)
+    assert json.dumps(body["example"]) + json.dumps(body["examples"]) == before
+
+
+def test_a_long_password_is_removed_from_every_field():
+    alert = {"uri": "https://x/?p=LongS3cret!", "evidence": "LongS3cret!", "otherinfo": "pw", "request-body": "pw"}
+    assert common._redact(alert, ["LongS3cret!", "pw"]) == {
+        "uri": "https://x/?p=[REDACTED]", "evidence": "[REDACTED]", "otherinfo": "pw", "request-body": "[REDACTED]"}
+
+
+def test_hosts_of_other_customers_are_not_linked():
+    steps = [{"url": "https://chat-widget.herokuapp.com/w.js", "messages": []}]
+    assert web_scan.linked_origins({"diagnostics": [{"steps": steps}]}, "https://shop.herokuapp.com") == []
+    scan = WebScan("https://shop.herokuapp.com", login_url="https://shop.herokuapp.com/login", username="u", password="p")
+    include = scan.login_plan()["env"]["contexts"][0]["includePaths"]
+    assert not any(re.fullmatch(r, "https://chat-widget.herokuapp.com/w.js") for r in include)
+    own = WebScan("https://app.example.com", login_url="https://app.example.com/login", username="u", password="p")
+    assert any(re.fullmatch(r, "https://api.example.com/v1") for r in own.login_plan()["env"]["contexts"][0]["includePaths"])
 
 
 def test_report_keeps_scanned_sites_and_drops_credentials(tmp_path, monkeypatch):

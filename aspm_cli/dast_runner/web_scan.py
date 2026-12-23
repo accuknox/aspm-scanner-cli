@@ -6,10 +6,11 @@ import re
 import sys
 from urllib.parse import urlparse
 
+import requests
 import yaml
 
 from .base_module import ModuleException, StatusCode
-from .common import OUTPUT_DIR, WORK_DIR, finish_report, origin, run_engine, scope_regexes
+from .common import OUTPUT_DIR, WORK_DIR, finish_report, is_regex, normal_url, origin, run_engine, scope_regexes
 from .zest import ZestLogin
 
 PROFILES = {
@@ -47,6 +48,12 @@ STATIC_FILES = [
     r".*\.(css|map)$",
     r".*\.(ttf|eot|woff2?)$",
 ]
+# An app on a domain like example.ai must not look like a file.
+STATIC_FILES = [f"https?://[^/]+/{pattern}" for pattern in STATIC_FILES]
+LOGOUT_URLS = [
+    r"(?i)https?://[^/]+/[^?#]*(log[-_]?(out|off)|sign[-_]?out)([^a-z].*)?",  # not /catalog-offers or /blog-outline
+    r"(?i)https?://[^/]+/[^?#]*[?#](.*[^a-z_])?(log[-_]?(out|off)|sign[-_]?out)([^a-z_].*)?",  # ?action=logout
+]
 # The scanner only types a TOTP code where a step tells it to; these are the usual one-time-code fields.
 _TOTP_NAMES = " or ".join(
     f"contains(translate(concat(@name,' ',@id,' ',@placeholder,' ',@aria-label),"
@@ -60,7 +67,18 @@ TOTP_STEPS = [
     {"description": "Submit TOTP code", "type": "RETURN", "xpath": TOTP_FIELD, "timeout": 2000},
 ]
 _SHARED_SUFFIX = re.compile(r"(co|com|org|net|gov|ac|edu)\.[a-z]{2}")  # example.co.uk has no siblings under co.uk
+# shortcut: the usual hosting domains only; use the public suffix list when a customer is on one that is missing here
+_SHARED_HOSTING = (
+    "herokuapp.com", "azurewebsites.net", "azurestaticapps.net", "cloudapp.azure.com", "amazonaws.com", "cloudfront.net",
+    "appspot.com", "run.app", "web.app", "firebaseapp.com", "github.io", "gitlab.io", "netlify.app", "vercel.app",
+    "pages.dev", "workers.dev", "onrender.com", "fly.dev", "ngrok.io", "ngrok-free.app", "trycloudflare.com",
+)  # fmt: skip
 PLAN_PARAMETERS = {"failOnError": True, "failOnWarning": False, "progressToStdout": True}
+
+
+def _shared(domain):
+    """A domain under which every host belongs to someone else, such as co.uk or herokuapp.com."""
+    return bool(_SHARED_SUFFIX.fullmatch(domain)) or any(domain == d or domain.endswith(f".{d}") for d in _SHARED_HOSTING)
 
 
 def linked_origins(result, target):
@@ -71,7 +89,7 @@ def linked_origins(result, target):
     if len(labels) < 2 or labels[-1].isdigit() or ":" in host:  # localhost or an IP address
         return []
     parent = ".".join(labels[1:]) if len(labels) > 2 else host
-    if _SHARED_SUFFIX.fullmatch(parent):
+    if _shared(parent):
         parent = host
     seen = [d for key in ("domains", "domainsPartiallyOutOfScope", "domainsOutOfScope") for d in result.get(key) or []]
     for step in (s for d in result.get("diagnostics") or [] for s in d.get("steps") or []):
@@ -86,14 +104,36 @@ def linked_origins(result, target):
     return sorted(out)
 
 
+def login_requests(result, limit=60):
+    """What the app asked for during the login test and how it was answered, per login step: shows where a login stops."""
+    lines = []
+    for step in (s for d in result.get("diagnostics") or [] for s in d.get("steps") or []):
+        seen = []
+        for message in step.get("messages") or []:
+            request = (message.get("requestHeader") or "").split("\n", 1)[0].split()
+            answer = (message.get("responseHeader") or "").split("\n", 1)[0].split()
+            if len(request) < 2:
+                continue
+            code = answer[1] if len(answer) > 1 else "no answer"
+            url = request[1].split("?")[0].split("#")[0]  # a query can hold a token
+            if code[:1] in "23" and re.search(r"\.(js|css|map|png|jpe?g|gif|svg|ico|webp|woff2?|ttf|eot)$", url, re.I):
+                continue
+            entry = f"{code} {request[0]} {url}"
+            if entry not in seen:
+                seen.append(entry)
+        if seen:
+            lines.append(f"[INFO] Login step {step.get('id')} ({step.get('description')}): {'; '.join(seen)}")
+    return lines[-limit:]
+
+
 class WebScan:
     def __init__(
         self, target, profile="baseline", minutes=None, include=None, exclude=None, login_url=None, username=None,
         password=None, logged_in_regex=None, logged_out_regex=None, poll_url=None, zest=None, totp_secret=None,
         totp_period=30, totp_digits=6, totp_algorithm="SHA1", kind="web",
     ):  # fmt: skip
-        self.target, self.profile, self.minutes = target.rstrip("/"), PROFILES[profile], minutes
-        self.include, self.exclude = include or [], exclude or []
+        self.target, self.profile, self.minutes = normal_url(target.split("#")[0]).rstrip("/"), PROFILES[profile], minutes
+        self.include, self.exclude = [u.split("#")[0] for u in include or []], exclude or []
         self.linked = []  # crawled and checked, but not attacked: it can be a shared API or sign-in server
         self.username, self.password = username, password
         self.logged_in_regex, self.logged_out_regex, self.poll_url = logged_in_regex, logged_out_regex, poll_url
@@ -138,10 +178,10 @@ class WebScan:
 
     def login_plan(self):
         """Only logs in, and reports how the session and its verification were detected."""
-        include = scope_regexes([self.target, *self.include, origin(self.login_url)], self.target)
+        include = scope_regexes([self.target.split("?")[0], *self.include, origin(self.login_url)], self.target)
         parsed = urlparse(self.login_url)
         labels = (parsed.hostname or "").split(".")
-        if len(labels) >= 3 and not labels[-1].isdigit():
+        if len(labels) >= 3 and not labels[-1].isdigit() and not _shared(".".join(labels[1:])):
             # sibling subdomains (the API host), so the session token is seen
             include.append(f"{re.escape(parsed.scheme + '://')}([^/]+\\.)?{re.escape('.'.join(labels[1:]))}(?:[:/?#].*)?")
         context = {
@@ -191,8 +231,10 @@ class WebScan:
         context = {
             "name": "target",
             "urls": [self.target],
-            "includePaths": scope_regexes([self.target, *self.include, *self.linked], self.target),
-            "excludePaths": [*scope_regexes(self.exclude, self.target), *STATIC_FILES],
+            "includePaths": scope_regexes([self.target.split("?")[0], *self.include, *self.linked], self.target),
+            "excludePaths": [
+                *scope_regexes(self.exclude, self.target, any_host=True), *STATIC_FILES, *(LOGOUT_URLS if login_context else []),
+            ],
         }
         if login_context:
             context.update(
@@ -223,7 +265,7 @@ class WebScan:
                 attacked = "attack"
                 contexts.append({
                     **context, "name": attacked, "users": [{**self._user(), "name": "dast-attack-user"}],
-                    "includePaths": scope_regexes([self.target, *self.include], self.target),
+                    "includePaths": scope_regexes([self.target.split("?")[0], *self.include], self.target),
                 })  # fmt: skip
                 user = {"user": "dast-attack-user"}
             jobs.append({"type": "activeScan", "parameters": {"context": attacked, **user, "threadPerHost": 4, **active}})
@@ -239,6 +281,12 @@ class WebScan:
         env = {"contexts": contexts, "parameters": PLAN_PARAMETERS}
         if login_context:
             env["vars"] = self._vars()
+            jobs.append(  # after the findings report: it also holds the scanner's own login counters for the whole scan
+                {
+                    "type": "report",
+                    "parameters": {"template": "auth-report-json", "reportDir": WORK_DIR, "reportFile": "scan-login.json"},
+                },
+            )
         return {"env": env, "jobs": jobs}
 
     # ---------------- run ----------------
@@ -284,7 +332,18 @@ class WebScan:
                     self.linked = linked_origins(result, self.target)
                     if self.linked:
                         print(f"[INFO] Also crawling hosts the app uses: {', '.join(self.linked)}", flush=True)
-                    return yaml.safe_load(result["afEnv"])["env"]["contexts"][0]
+                    context = yaml.safe_load(result["afEnv"])["env"]["contexts"][0]
+                    check = (context.get("authentication") or {}).get("verification") or {}
+                    # "Login succeeded" alone does not tell whether the crawl stays logged in; this line does
+                    print(
+                        f"[INFO] Session handling: {(context.get('sessionManagement') or {}).get('method')}; "
+                        f"logged-in check: {check.get('method')} {check.get('pollUrl') or ''}; "
+                        f"not detected: {', '.join(k for k, ok in passed.items() if not ok) or 'nothing'}",
+                        flush=True,
+                    )
+                    for line in login_requests(result):
+                        print(line, flush=True)
+                    return context
                 if not passed.get("session"):
                     self.session_method = "cookie"  # what most sites use; the detection only knows common cookie names
                 reasons = [r.get("description") for r in result.get("failureReasons") or [] if r.get("description")]
@@ -308,9 +367,63 @@ class WebScan:
                 f.write(base64.b64decode(step["screenshot"]))
         return len(steps)
 
+    @staticmethod
+    def _print_login_state():
+        """Per host: how often the scanner logged in, and how many answers it saw as logged in or out during the scan."""
+        names = {
+            "stats.auth.success": "logins", "stats.auth.failure": "failed logins", "stats.auth.state.loggedin": "logged in",
+            "stats.auth.state.assumedin": "assumed logged in", "stats.auth.state.loggedout": "logged out",
+            "stats.auth.state.unknown": "unknown", "stats.code.401": "answers 401", "stats.code.403": "answers 403",
+        }  # fmt: skip
+        try:
+            with open(os.path.join(WORK_DIR, "scan-login.json"), encoding="utf-8") as f:
+                entries = json.load(f).get("statistics") or []
+        except (OSError, ValueError):
+            return
+        hosts = {}
+        for entry in entries:
+            if entry.get("key") in names:
+                hosts.setdefault(entry.get("site") or "all hosts", []).append(f"{names[entry['key']]} {entry.get('value')}")
+        for host, counts in sorted(hosts.items()):
+            print(f"[INFO] Login state during the scan, {host}: {', '.join(sorted(counts))}", flush=True)
+
+    def follow_redirect(self):
+        """Also scan the https:// or www address of the same site when the target only redirects there."""
+        try:  # no credentials are sent, so an internal certificate authority does not matter
+            requests.packages.urllib3.disable_warnings()
+            with requests.get(self.target, timeout=20, verify=False, stream=True) as resp:  # noqa: S501
+                hops = [r.url for r in (*resp.history, resp)]
+        except requests.RequestException:
+            return  # the scan itself reports a target that does not answer
+
+        def site(url):
+            parts = urlparse(origin(url))  # another port is another application
+            return re.sub(r"^www\.", "", parts.hostname or ""), parts.port
+
+        path = urlparse(self.target).path
+        for hop in dict.fromkeys(origin(h) for h in hops):
+            if hop != origin(self.target) and site(hop) == site(self.target):
+                old = origin(self.target)
+                for urls in (self.include, self.exclude):  # what was said about the old address counts for the new one
+                    plain = [normal_url(u) for u in urls if not is_regex(u)]  # an expression is not tied to an address
+                    urls += [hop + u[len(old) :] for u in plain if origin(u) == old]
+                    if urls is self.include:
+                        urls += [hop + u for u in list(urls) if u.startswith("/")]
+                self.include.append(hop + path)
+                print(f"[INFO] The target redirects to {hop}, which is scanned too", flush=True)
+        if site(hops[-1]) != site(self.target) and not self.login_url:
+            print(
+                f"[WARN] The target redirects to {origin(hops[-1])}, which is not scanned. "
+                "If that is the application, use it as --target.",
+                flush=True,
+            )
+
     def run(self):
+        self.follow_redirect()
         login_context = self.login() if self.login_url else None
         self._run_plan("scan.yaml", self.scan_plan(login_context))
+        if login_context:
+            self._print_login_state()
         # shortcut: a fixed limit, so a tiny site also gets the warning; compare with a crawl without login if that annoys
         if login_context and self.crawled is not None and self.crawled < 5:
             print(
@@ -320,7 +433,7 @@ class WebScan:
             )
         finish_report(
             os.path.join(WORK_DIR, "report.json"),
-            [self.target, *(u if "://" in u else f"{urlparse(self.target).scheme}://{u}" for u in self.include), *self.linked],
+            [self.target, *(u for u in self.include if "://" in u), *self.linked],
             (self.password, self.totp_secret),
             bool(login_context),
         )

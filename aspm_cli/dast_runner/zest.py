@@ -15,6 +15,12 @@ _LAUNCH = "ZestClientLaunch"
 _CSS_IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_\-]*$")
 
 
+def _code(value):
+    """A typed one-time code without the space or dash some apps show in it ("123 456")."""
+    value = str(value or "")
+    return re.sub(r"[\s-]", "", value) if re.fullmatch(r"\d+[\s-]\d+", value.strip()) else value
+
+
 def _same_element(a, b):
     return a.get("type") == b.get("type") and a.get("element") == b.get("element")
 
@@ -222,10 +228,13 @@ class ZestLogin:
         totp_set = set()
         if self.totp_secret:
             digits = int(self.totp_digits or 6)
-            remaining = [i for i in sendkey_idxs if i > last_cred_idx and i not in classification]
+            remaining = [
+                i for i in sendkey_idxs
+                if i > last_cred_idx and i not in classification and interactive[i].get("elementType") == _SEND_KEYS
+            ]  # fmt: skip
             # Single full-value TOTP field
             for idx in remaining:
-                value = str(interactive[idx].get("value", ""))
+                value = _code(interactive[idx].get("value"))
                 if value.isdigit() and len(value) == digits:
                     totp_set = {idx}
                     break
@@ -233,11 +242,11 @@ class ZestLogin:
             if not totp_set and len(remaining) >= digits:
                 for start in range(len(remaining) - digits + 1):
                     window = remaining[start : start + digits]
-                    if window[-1] - window[0] + 1 != digits:
+                    between = [interactive[k] for k in range(window[0], window[-1]) if k not in window]
+                    if any(s.get("elementType") != _WAIT for s in between):
                         continue
                     if all(
-                        interactive[k].get("elementType") == _SEND_KEYS
-                        and str(interactive[k].get("value", "")).isdigit()
+                        str(interactive[k].get("value", "")).isdigit()
                         and len(str(interactive[k].get("value", ""))) == 1
                         for k in window
                     ):
@@ -316,12 +325,14 @@ class ZestLogin:
         return steps
 
 
-def take_credentials(zest):
+def take_credentials(zest, username=None, password=None):
     """Read the login typed in a recording and put placeholders in its place.
 
-    Returns (recording, username, password, whether a one-time code was typed). The fields are told apart by the order they
-    were typed in, because recordings mostly name them by position: username, password, then the code. A value corrected
-    while recording counts as it was last typed.
+    Returns (recording, username, password, whether a one-time code was typed). The password is the field that was typed
+    with the given `password`, else the first one named like a password; the username is the field typed with the given
+    `username`, else the one typed just before the password. So a field before them (tenant, company) stays as recorded.
+    Recordings that name fields by position only are read in the order typed: username, password, then the code.
+    A value corrected while recording counts as it was last typed.
     """
     key = "statements" if "statements" in zest else "statement"
     typed = {}
@@ -329,13 +340,26 @@ def take_credentials(zest):
         if s.get("elementType") == _SEND_KEYS and s.get("value"):
             typed.setdefault((s.get("type"), s.get("element")), []).append(str(s["value"]))
     fields = list(typed)
-    logins, codes = fields[:2], fields[2:]
-    values = [None if re.fullmatch(r"\$?\{.*\}", typed[f][-1]) else typed[f][-1] for f in logins] + [None, None]
-    placeholders = dict(zip(logins, ("{dastUser}", "{dastPass}")))
+
+    def typed_with(value):
+        return next((f for f in fields if value and typed[f][-1] == value), None)
+
+    named = (  # "passcode" and "one-time-password" are the MFA code
+        f for f in fields[1:]
+        if re.search(r"pass|pwd", str(f[1]), re.I) and not re.search(r"otp|code|one.?time", str(f[1]), re.I)
+    )  # fmt: skip
+    pass_field = typed_with(password) or next(named, None) or (fields[1] if len(fields) > 1 else None)
+    user_field = typed_with(username) or (fields[fields.index(pass_field) - 1] if pass_field in fields[1:] else None)
+    if user_field is None and pass_field is None and fields:
+        user_field = fields[0]
+    logins = [f for f in (user_field, pass_field) if f]
+    codes = [f for f in fields[fields.index(logins[-1]) + 1 :] if f not in logins] if logins else []
+    values = [f and (None if re.fullmatch(r"\$?\{.*\}", typed[f][-1]) else typed[f][-1]) for f in (user_field, pass_field)]
+    placeholders = {f: name for f, name in ((user_field, "{dastUser}"), (pass_field, "{dastPass}")) if f}
     statements = [
         {**s, "value": placeholders[(s.get("type"), s.get("element"))]}
         if s.get("elementType") == _SEND_KEYS and (s.get("type"), s.get("element")) in placeholders
         else s
         for s in zest.get(key) or []
     ]
-    return {**zest, key: statements}, values[0], values[1], any(typed[f][-1].isdigit() for f in codes)
+    return {**zest, key: statements}, values[0], values[1], any(_code(typed[f][-1]).isdigit() for f in codes)

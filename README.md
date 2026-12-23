@@ -712,7 +712,7 @@ Upload uses `data_type=API`. Output is code2api JSON (`internal_apis`, `external
 Use for DAST scanning. Full guide, including authenticated scans and the automation plan
 format: [`docs/dast-scan.md`](docs/dast-scan.md).
 
-Required: `--scan-type` with `--target`, or `--dast-plan`. It runs in Docker; set `SCAN_IMAGE` to use your own registry (on-prem).
+Required: `--scan-type` with `--target`. It runs in Docker; set `SCAN_IMAGE` to use your own registry (on-prem).
 
 Flags used after `dast`:
 
@@ -726,9 +726,6 @@ Flags used after `dast`:
 - `--totp-secret`: secret key of the authenticator app, for MFA
 - Each login flag can be exported instead: `DAST_USERNAME`, `DAST_PASSWORD`, `DAST_ZST_SCRIPT`, ...
 - `--api-spec`: scan an API from its OpenAPI/Swagger definition; `--username`/`--password` sign in to it
-- `--api-allow-unsafe`: also send DELETE/PUT/PATCH
-- `--dast-plan`: run your own automation plan (YAML) instead.
-  Template: [`docs/examples/dast-plan-template.yaml`](docs/examples/dast-plan-template.yaml).
 
 Recommended example:
 
@@ -761,12 +758,6 @@ accuknox-aspm-scanner scan dast \
   --scan-type api --target https://api.example.com --api-spec openapi.json \
   --username "user@example.com" \
   --password "..."
-```
-
-Bring-your-own plan (see [`docs/dast-scan.md`](docs/dast-scan.md) for the full job reference):
-
-```bash
-accuknox-aspm-scanner scan dast --dast-plan ./plan.yaml
 ```
 
 ### SonarQube SAST Scan

@@ -384,13 +384,11 @@ class ConfigValidator:
         command: str,
         severity_threshold: str,
         container_mode: bool,
-        zap_plan: str = None,
     ):
         class DASTScanConfig(BaseModel):
             command: str = Field("", description="Command arguments for DAST scanner")
             severity_threshold: Literal["LOW", "MEDIUM", "HIGH"] = Field(..., description="Severity threshold for DAST scan")
             container_mode: bool
-            zap_plan: Optional[str] = None
 
             @field_validator("severity_threshold", mode="before")
             @classmethod
@@ -398,9 +396,9 @@ class ConfigValidator:
                 return v.upper()
 
             @model_validator(mode='after')
-            def check_command_or_plan(self) -> 'DASTScanConfig':
-                if not self.command and not self.zap_plan:
-                    raise ValueError("DAST scan requires --target, or --dast-plan.")
+            def check_command(self) -> 'DASTScanConfig':
+                if not self.command:
+                    raise ValueError("DAST scan requires --scan-type and --target.")
                 return self
 
         try:
@@ -408,7 +406,6 @@ class ConfigValidator:
                 command=command,
                 severity_threshold=severity_threshold,
                 container_mode=container_mode,
-                zap_plan=zap_plan,
             )
             self._log_validation_success("DAST")
         except ValidationError as e:
