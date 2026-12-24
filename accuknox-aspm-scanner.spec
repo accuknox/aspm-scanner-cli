@@ -5,7 +5,7 @@ import os
 # A partner build carries aspm_cli/_brand.json (packaging/brand_build.py) and names the binary after
 # the brand's command. Without it, this is the AccuKnox binary, as before.
 _brand_file = os.path.join('aspm_cli', '_brand.json')
-_datas = [('aspm_cli/certin/cert_in_rules.json', 'aspm_cli/certin'), ('aspm_cli/inference/header_map.json', 'aspm_cli/inference')]
+_datas = [('aspm_cli/certin/cert_in_rules.json', 'aspm_cli/certin'), ('aspm_cli/inference/header_map.json', 'aspm_cli/inference'), ('aspm_cli/dast_runner/*.py', 'aspm_cli/dast_runner'), ('aspm_cli/dast_runner/release.txt', 'aspm_cli/dast_runner')]
 _name = 'accuknox-aspm-scanner'
 if os.path.isfile(_brand_file):
     _datas.append((_brand_file, 'aspm_cli'))

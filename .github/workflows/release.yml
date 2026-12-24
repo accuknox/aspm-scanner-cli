@@ -50,6 +50,11 @@ jobs:
             fi
           done
 
+      - name: The DAST image this version uses by default is published
+        run: |
+          image="public.ecr.aws/k9v9d5v2/accuknox-dast:$(tr -d '[:space:]' < aspm_cli/dast_runner/release.txt)"
+          docker buildx imagetools inspect "$image" || { echo "::error::$image is not published. Run the 'Publish DAST Scanner Image' workflow first."; exit 1; }
+
       # Releases come from main (or release/X.Y for a patch to an older line), in version order, so a
       # version number always contains everything below it. Only a final version on main becomes "Latest".
       - name: Tag is on a release line and newer than its last release
