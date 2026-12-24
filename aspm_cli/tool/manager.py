@@ -3,6 +3,7 @@ from pathlib import Path
 import os
 
 from aspm_cli.utils.docker_runtime import local_tool_install_supported, platform_name
+from aspm_cli.brand import install_dir_name
 
 
 class ToolManager:
@@ -16,12 +17,12 @@ class ToolManager:
 
     if _is_windows:
         # Windows path
-        _root_dir = Path(os.getenv("USERPROFILE")) / "AppData" / "Local" / "Programs" / "AccuKnox"
+        _root_dir = Path(os.getenv("USERPROFILE")) / "AppData" / "Local" / "Programs" / install_dir_name("windows")
         _root_dir.mkdir(parents=True, exist_ok=True)
     else:
         # Linux global and fallback path
-        _global_install_dir = Path("/") / "usr" / "share" / "accuknox-aspm-scanner" / "tools"
-        _fallback_dir = Path.home() / ".local" / "bin" / "accuknox"
+        _global_install_dir = Path("/") / "usr" / "share" / install_dir_name("global") / "tools"
+        _fallback_dir = Path.home() / ".local" / "bin" / install_dir_name("user")
         _root_dir = _global_install_dir if _global_install_dir.exists() else _fallback_dir
 
         if not _root_dir.exists() and _root_dir == _fallback_dir:

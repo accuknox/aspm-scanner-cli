@@ -80,3 +80,20 @@ packaging/build-binaries.sh linux-amd64     # just one target
 3. Attach everything in `dist/release/` to the GitHub release for the tag (the CI workflow publishes the
    same asset names, so a manual upload replaces or complements it).
 4. Update the download URLs in `README.md` and `aspm_cli/tool/download.py` if they point at an older tag.
+
+## Partner Builds
+
+The same source builds a partner-branded CLI from a brand profile kept outside this repository. The
+profile sets the command name, the variable prefix, the scan types and the download host (see
+`brands/README.md`).
+
+```bash
+packaging/build-binaries.sh --brand /path/to/partner.json linux-amd64   # dist/release/<command>-linux-amd64
+```
+
+The script writes `aspm_cli/_brand.json` for the build and removes it when it ends, so the next build
+is AccuKnox again. For a wheel, run `python packaging/brand_build.py --brand <profile.json>`, then
+`python -m build`, then `python packaging/brand_build.py --brand accuknox`.
+
+`tests/test_brand_leak.py` fails if a partner build prints "AccuKnox". Run it against a built binary
+with `BRAND_LEAK_CMD=<command>` on `PATH`.

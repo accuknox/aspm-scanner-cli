@@ -58,3 +58,39 @@ jobs:
             "$bin/accuknox-aspm-scanner" $args
             echo "::endgroup::"
           done
+
+  # A partner build must never show "AccuKnox". Build a wheel for the made-up partner in
+  # tests/fixtures the way a partner build does, install it into a clean environment, and run the leak
+  # test against the installed command. The test job above already runs the same test from source.
+  partner-brand:
+    name: partner brand
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    env:
+      PROFILE: tests/fixtures/partner_example.json
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Build the partner wheel
+        run: |
+          python -m pip install build
+          python packaging/brand_build.py --brand "$PROFILE"
+          python -m build --wheel --outdir dist
+          python packaging/brand_build.py --brand accuknox
+
+      - name: Install it into a clean environment
+        run: |
+          python -m venv brand-env
+          brand-env/bin/python -m pip install dist/*.whl pytest
+          cmd=$(python -c "import json, os; print(json.load(open(os.environ['PROFILE']))['command_name'])")
+          echo "BRAND_LEAK_CMD=$cmd" >> "$GITHUB_ENV"
+
+      - name: Run the leak test against the installed command
+        run: |
+          export PATH="$PWD/brand-env/bin:$PATH"
+          "$BRAND_LEAK_CMD" --version
+          BRAND_LEAK_PROFILE="$PWD/$PROFILE" brand-env/bin/python -m pytest -q -p no:cacheprovider tests/test_brand_leak.py

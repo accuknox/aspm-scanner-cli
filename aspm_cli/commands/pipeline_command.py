@@ -23,6 +23,7 @@ from aspm_cli.utils.quality_gate import (
     report,
     resolve_cli_id,
 )
+from aspm_cli.brand import get_brand
 from aspm_cli.utils.common import endpoint_from_token
 from aspm_cli.utils.scan_runner import (
     build_accuknox_config,
@@ -319,7 +320,9 @@ class PipelineCommand(BaseCommand):
         gate_token = args.gate_token or os.getenv("ACCUKNOX_GATE_TOKEN")
         gate_config = {**accuknox_config, "accuknox_gate_token": gate_token}
         if not (args.endpoint or os.getenv("ACCUKNOX_ENDPOINT")):  # same host choice as `gate`
-            gate_config["accuknox_endpoint"] = endpoint_from_token(gate_token, accuknox_config["accuknox_token"])
+            gate_config["accuknox_endpoint"] = (
+                endpoint_from_token(gate_token, accuknox_config["accuknox_token"]) or get_brand().default_endpoint
+            )
         result = poll_gate(gate_config, cli_id, timeout=args.gate_timeout)
         gate_code = decide(result, softfail, args.gate_on_timeout)
         report(result, gate_code, softfail, cli_id=cli_id, json_file=args.gate_json_file or os.getenv("ACCUKNOX_GATE_JSON_FILE"))

@@ -8,6 +8,8 @@ declared unknowns, and the conformance attestation.
 
 from __future__ import annotations
 
+from aspm_cli.brand import get_brand
+
 from typing import Any, Dict, List, Optional
 
 from .attest import embed_attestation
@@ -141,7 +143,7 @@ def augment_spdx(
     # A scanner lists itself or its vendor as "Organization:"; that is not who authored the SBOM data.
     if author and not any(c.startswith("Person:") for c in creators):
         creators.append("Person: " + author)
-    tool = next((c for c in creators if c.startswith("Tool:")), "Tool: AccuKnox")
+    tool = next((c for c in creators if c.startswith("Tool:")), f"Tool: {get_brand().sbom_vendor}")
     created = ci["created"]
 
     def note(text: str) -> Dict[str, str]:

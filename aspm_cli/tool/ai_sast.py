@@ -11,6 +11,7 @@ import shutil
 import urllib.request
 from pathlib import Path
 
+from aspm_cli.brand import get_brand
 from aspm_cli.utils.logger import Logger
 from aspm_cli.utils.tls import download_context
 from aspm_cli.utils.version import get_version
@@ -22,7 +23,7 @@ PLATFORMS = {("Linux", "amd64"): "linux-amd64", ("Darwin", "arm64"): "darwin-arm
 
 def _base_url():
     override = (os.getenv("AI_SAST_BASE_URL") or "").strip().rstrip("/")
-    return override or f"https://github.com/accuknox/aspm-scanner-cli/releases/download/v{get_version()}"
+    return override or f"{get_brand().tool_download_base}/v{get_version()}"
 
 
 def _download(url):

@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from colorama import Fore
 
+from aspm_cli.brand import get_brand
 from aspm_cli.certin.augment import augment_cyclonedx, augment_spdx
 from aspm_cli.certin.rules import CONFORMANT
 from aspm_cli.certin.validate import validate_document
@@ -16,7 +17,7 @@ from aspm_cli.utils.vex import VexError, apply_vex, load_vex
 
 SBOM_FORMATS = ("cyclonedx", "spdx")
 TRIVY_FORMAT = {"cyclonedx": "cyclonedx", "spdx": "spdx-json"}
-DEFAULT_AUTHOR = "AccuKnox ASPM Scanner"
+DEFAULT_AUTHOR = get_brand().sbom_default_author
 
 # CI variables that name who triggered the run, most specific first.
 _CI_IDENTITY_VARS = (
