@@ -8,7 +8,7 @@ from aspm_cli.commands.base_command import BaseCommand
 from aspm_cli.scanners import scanner_registry
 from aspm_cli.utils.logger import Logger
 from aspm_cli.utils.common import handle_failure, ALLOWED_SCAN_TYPES
-from aspm_cli.utils.findings_link import findings_url_for_run
+from aspm_cli.utils.findings_link import command_scan_asset, findings_url_for_run
 from aspm_cli.utils.incremental import INCREMENTAL_SCANS, resolve_changed_files, should_skip
 from aspm_cli.utils.ingest_identity import collect_ingest_identity
 from aspm_cli.utils.preview import preview_help
@@ -138,11 +138,13 @@ class ScanCommand(BaseCommand):
 
             # Upload results and handle failure
             outcome = UploadOutcome()
+            asset = None
             if run.result_file and os.path.exists(run.result_file):
                 if skip_upload:
                     discard_result(run, keep_results)
                 else:
                     extra_params = collect_ingest_identity()
+                    asset = command_scan_asset(run.scantype, extra_params.get("repo_url"), extra_params.get("branch"))
                     if quality_gate:
                         if run.data_type not in declared:
                             declared.append(run.data_type)
@@ -168,7 +170,8 @@ class ScanCommand(BaseCommand):
                 )
             upload_exit_code = outcome.exit_code
             if outcome.uploaded:
-                link = findings_url_for_run(run.scantype, accuknox_config.get("accuknox_endpoint"), scan_started)
+                link = findings_url_for_run(run.scantype, accuknox_config.get("accuknox_endpoint"), scan_started,
+                                            asset_name=asset)
                 if link:
                     Logger.log_with_color('INFO', f"View the findings: {link}", Fore.CYAN)
             Logger.get_logger().debug(

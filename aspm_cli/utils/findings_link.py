@@ -7,6 +7,8 @@ upload, so the upload code cannot tell them apart.
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlencode, urlsplit, urlunsplit
 
+from aspm_cli.utils.secret_prepare import secret_asset_identity
+
 # scan type (registry key, lower case) -> display name the findings page filters by.
 FINDINGS_DISPLAY_TYPE = {
     "sast": "sg",
@@ -58,6 +60,23 @@ def findings_url(scantype: str, ui_base: str, started: datetime, now: datetime |
     if asset_name:
         params["asset__name"] = asset_name
     return f"{ui_base}/issues/findings?{urlencode(params)}"
+
+
+def command_scan_asset(scantype: str, repo_url: str | None, branch: str | None) -> str | None:
+    """The asset name a ``--command`` scan is filed under, from its repository. None when it cannot be derived."""
+    if not repo_url:
+        return None
+    path = urlsplit(repo_url).path.strip("/")
+    if path.endswith(".git"):
+        path = path[:-len(".git")]
+    scan = scantype.lower()
+    if scan == "sast":
+        return path.rsplit("/", 1)[-1] or None
+    if scan == "iac":
+        return f"{path}:{branch}" if branch else path
+    if scan == "secret":
+        return secret_asset_identity(repo_url, branch) or None
+    return None
 
 
 def findings_url_for_run(scantype: str, endpoint: str | None, started: datetime,

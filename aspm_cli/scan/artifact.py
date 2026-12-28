@@ -241,8 +241,12 @@ def execute_artifact(args, config, softfail):
                                    max_bytes=_env_bytes("ACCUKNOX_ARTIFACT_MAX_BYTES", LOCAL_MAX_BYTES),
                                    max_expanded=_env_bytes("ACCUKNOX_ARTIFACT_MAX_EXPANDED_BYTES", LOCAL_MAX_EXPANDED))
             if not args.skip_upload and upload_artifact_results(result, output, args, config, sbom_mode):
-                # SCA uploads the report under this asset name (see upload_artifact_results); SBOM has no single asset here.
-                asset = None if sbom_mode else (args.asset_name or result["artifact"]["name"])
+                # SCA is filed under the asset name; an SBOM under <project>/<asset> (only when --asset-name is given).
+                if sbom_mode:
+                    project = config.get("accuknox_project_name")
+                    asset = f"{project}/{args.asset_name}" if project and args.asset_name else None
+                else:
+                    asset = args.asset_name or result["artifact"]["name"]
                 link = findings_url_for_run(args.scantype, config.get("accuknox_endpoint"), started, asset_name=asset)
                 if link:
                     Logger.log_with_color('INFO', f"View the findings: {link}", Fore.CYAN)

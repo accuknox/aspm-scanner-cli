@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 from urllib.parse import parse_qs, urlsplit
 
-from aspm_cli.utils.findings_link import findings_url, ui_base_url
+from aspm_cli.utils.findings_link import command_scan_asset, findings_url, ui_base_url
 
 START = datetime(2026, 12, 28, 8, 17, 24, tzinfo=timezone.utc)
 NOW = datetime(2026, 12, 28, 8, 20, 0, tzinfo=timezone.utc)
@@ -47,6 +47,31 @@ def test_unknown_scan_type_gives_no_link():
 def test_asset_name_limits_the_link_to_that_asset():
     url = findings_url("sca", "https://app.demo.accuknox.com", START, NOW, asset_name="findings-link-test")
     assert parse_qs(urlsplit(url).query)["asset__name"] == ["findings-link-test"]
+
+
+def test_sast_asset_is_the_repository_name():
+    assert command_scan_asset("sast", "https://github.com/accuknox/findings-link-test.git", "main") == "findings-link-test"
+
+
+def test_iac_asset_is_org_repo_and_branch():
+    assert command_scan_asset("iac", "https://github.com/accuknox/findings-link-test.git", "main") == "accuknox/findings-link-test:main"
+
+
+def test_iac_asset_without_branch_is_org_repo():
+    assert command_scan_asset("iac", "https://github.com/accuknox/findings-link-test", None) == "accuknox/findings-link-test"
+
+
+def test_sbom_asset_is_project_and_asset_name_in_the_link():
+    url = findings_url("sbom", "https://app.demo.accuknox.com", START, NOW, asset_name="findings-link-test/findings-link-sbom")
+    assert parse_qs(urlsplit(url).query)["asset__name"] == ["findings-link-test/findings-link-sbom"]
+
+
+def test_no_repo_means_no_asset():
+    assert command_scan_asset("sast", None, "main") is None
+
+
+def test_unsupported_scan_type_has_no_asset():
+    assert command_scan_asset("container", "https://github.com/accuknox/findings-link-test.git", "main") is None
 
 
 def test_no_asset_name_means_no_asset_filter():
