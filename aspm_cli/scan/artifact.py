@@ -7,16 +7,19 @@ import subprocess
 import tempfile
 import time
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
 import requests
+from colorama import Fore
 
 from aspm_cli.tool.manager import ToolManager
 from aspm_cli.utils.artifact_engine import (
     LOCAL_MAX_BYTES, LOCAL_MAX_EXPANDED, ArtifactError, native_executor, result_exit_code, scan_artifact,
 )
 from aspm_cli.utils.common import _build_endpoint_url, upload_results
+from aspm_cli.utils.findings_link import findings_url_for_run
 from aspm_cli.utils.sbom import sanitize_scanner_branding_from_bom
 from aspm_cli.utils.docker_runtime import docker_volume_mount
 from aspm_cli.utils.logger import Logger
@@ -94,13 +97,14 @@ def upload_artifact_results(result, output, args, config, sbom_mode):
 
     SCA uploads the merged Trivy report as ``TR`` (a filesystem asset named after the artifact);
     SBOM uploads the CycloneDX document as ``SBOM`` under the configured project.
+    Returns True when the results were uploaded, False when there was nothing to upload.
     """
     logger = Logger.get_logger()
     if sbom_mode:
         bom = copy.deepcopy(result.get("sbom") or {})
         if not bom.get("components"):
             logger.warning("SBOM output is empty or missing components; skipping upload.")
-            return
+            return False
         sanitize_scanner_branding_from_bom(bom)
         payload, data_type, path = bom, "SBOM", output / "upload-sbom.json"
     else:
@@ -117,9 +121,11 @@ def upload_artifact_results(result, output, args, config, sbom_mode):
                           str(tenant) if tenant else None, data_type, keep_file=True)
     if code != 0:
         raise ArtifactError("Uploading the results failed; the response status and body are logged above.")
+    return True
 
 
 def execute_artifact(args, config, softfail):
+    started = datetime.now(timezone.utc)
     mobile = args.scantype.upper() == "MOBILE"
     severities = {s.strip().upper() for s in getattr(args, "severity", "UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL").split(",")}
     if not severities or not severities <= {"UNKNOWN", "INFORMATIONAL", "LOW", "MEDIUM", "HIGH", "CRITICAL"}:
@@ -234,8 +240,10 @@ def execute_artifact(args, config, softfail):
                                    config.get("accuknox_project_name"), sbom_only=args.scantype.upper() == "SBOM", execute=execute,
                                    max_bytes=_env_bytes("ACCUKNOX_ARTIFACT_MAX_BYTES", LOCAL_MAX_BYTES),
                                    max_expanded=_env_bytes("ACCUKNOX_ARTIFACT_MAX_EXPANDED_BYTES", LOCAL_MAX_EXPANDED))
-            if not args.skip_upload:
-                upload_artifact_results(result, output, args, config, sbom_mode)
+            if not args.skip_upload and upload_artifact_results(result, output, args, config, sbom_mode):
+                link = findings_url_for_run(args.scantype, config.get("accuknox_endpoint"), started)
+                if link:
+                    Logger.log_with_color('INFO', f"View the findings: {link}", Fore.CYAN)
         severity = {s.strip().upper() for s in getattr(args, "severity", "UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL").split(",")}
         code = result_exit_code(result, severity, softfail)
         succeeded = code != 2
