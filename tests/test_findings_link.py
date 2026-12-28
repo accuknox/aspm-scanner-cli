@@ -19,10 +19,6 @@ def test_non_cspm_host_is_kept_and_port_preserved():
     assert ui_base_url("http://localhost:8000") == "http://localhost:8000"
 
 
-def test_override_wins_and_trailing_slash_is_dropped():
-    assert ui_base_url("https://cspm.demo.accuknox.com", "https://ui.internal/") == "https://ui.internal"
-
-
 def test_no_endpoint_gives_none():
     assert ui_base_url(None) is None
 

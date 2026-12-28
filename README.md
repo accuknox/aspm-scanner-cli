@@ -135,7 +135,6 @@ AccuKnox upload variables are optional when `--skip-upload` is used.
 - `ACCUKNOX_ENDPOINT`: Control plane URL for result upload. Optional when the token names it (see [Endpoint from the token](#endpoint-from-the-token))
 - `ACCUKNOX_LABEL`: Label used to associate uploaded results
 - `ACCUKNOX_TOKEN`: Bearer token for upload
-- `ACCUKNOX_UI_URL`: Web UI address for the findings link printed after an upload. Default: the endpoint with `cspm.` changed to `app.` (set it for on-prem deployments)
 - `ACCUKNOX_CLI_ID`: CI/CD quality-gate run id (uuid) shared by every scanner and the `gate` step in one pipeline run. Falls back for `--cli-id`. See [CI/CD Quality Gate](#cicd-quality-gate).
 - `ACCUKNOX_PROJECT_NAME`: Project name for SBOM uploads (required; created automatically if it does not exist)
 - `ACCUKNOX_PROJECT`: Legacy fallback for project name
@@ -225,7 +224,7 @@ Important:
 - `--command` is required for every scan type
 - Use `--skip-upload` if you do not want to upload results
 - Use `--keep-results` if you want to keep the generated artifact files
-- After a successful upload, the CLI prints a `View the findings` link to the findings page, filtered to that scan type and the scan's time window. The web address comes from `ACCUKNOX_UI_URL`, or from the endpoint with `cspm.` changed to `app.`. The `pipeline` command and artifact/target scans do not print the link yet
+- After a successful upload, the CLI prints a `View the findings` link to the findings page, filtered to that scan type and the scan's time window. The web address is built from the endpoint, with `cspm.` changed to `app.`. The `pipeline` command and artifact/target scans do not print the link yet
 - Some output/report flags passed inside `--command` are normalized by the CLI so it can collect results consistently
 
 Common flags used before the scan name:

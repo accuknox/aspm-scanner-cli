@@ -6,7 +6,6 @@ upload, so the upload code cannot tell them apart.
 """
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlencode, urlsplit, urlunsplit
-import os
 
 # scan type (registry key, lower case) -> display name the findings page filters by.
 FINDINGS_DISPLAY_TYPE = {
@@ -26,10 +25,8 @@ WINDOW_BEFORE = timedelta(minutes=5)
 WINDOW_AFTER = timedelta(hours=1)
 
 
-def ui_base_url(endpoint: str | None, override: str | None = None) -> str | None:
-    """The web UI address: ``ACCUKNOX_UI_URL`` if set, otherwise the endpoint with ``cspm.`` changed to ``app.``."""
-    if override:
-        return override.rstrip("/")
+def ui_base_url(endpoint: str | None) -> str | None:
+    """The web UI address: the endpoint with ``cspm.`` changed to ``app.``."""
     if not endpoint:
         return None
     if "://" not in endpoint:
@@ -58,8 +55,8 @@ def findings_url(scantype: str, ui_base: str, started: datetime, now: datetime |
 
 
 def findings_url_for_run(scantype: str, endpoint: str | None, started: datetime) -> str | None:
-    """The findings link for a finished upload, using ``ACCUKNOX_UI_URL`` when it is set."""
-    base = ui_base_url(endpoint, os.getenv("ACCUKNOX_UI_URL"))
+    """The findings link for a finished upload of ``scantype``, built from the endpoint."""
+    base = ui_base_url(endpoint)
     if not base:
         return None
     return findings_url(scantype, base, started)
