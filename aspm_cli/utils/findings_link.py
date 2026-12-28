@@ -39,24 +39,31 @@ def ui_base_url(endpoint: str | None) -> str | None:
     return urlunsplit((parts.scheme or "https", f"{host}{port}", "", "", "")).rstrip("/")
 
 
-def findings_url(scantype: str, ui_base: str, started: datetime, now: datetime | None = None) -> str | None:
-    """The findings link for ``scantype`` over its time window, or None when the scan type has no display name."""
+def findings_url(scantype: str, ui_base: str, started: datetime, now: datetime | None = None,
+                 asset_name: str | None = None) -> str | None:
+    """The findings link for ``scantype`` over its time window, or None when the scan type has no display name.
+
+    With ``asset_name`` the page also filters on that asset, so only this scan's findings are shown.
+    """
     display = FINDINGS_DISPLAY_TYPE.get(scantype.lower())
     if not display:
         return None
     ended = (now or datetime.now(timezone.utc)) + WINDOW_AFTER
     begin = started - WINDOW_BEFORE
     fmt = "%Y-%m-%dT%H:%M:%S.000Z"
-    query = urlencode({
+    params = {
         "vulnerability__data_type": display,
         "last_seen": f"{begin.astimezone(timezone.utc).strftime(fmt)},{ended.astimezone(timezone.utc).strftime(fmt)}",
-    })
-    return f"{ui_base}/issues/findings?{query}"
+    }
+    if asset_name:
+        params["asset__name"] = asset_name
+    return f"{ui_base}/issues/findings?{urlencode(params)}"
 
 
-def findings_url_for_run(scantype: str, endpoint: str | None, started: datetime) -> str | None:
+def findings_url_for_run(scantype: str, endpoint: str | None, started: datetime,
+                         asset_name: str | None = None) -> str | None:
     """The findings link for a finished upload of ``scantype``, built from the endpoint."""
     base = ui_base_url(endpoint)
     if not base:
         return None
-    return findings_url(scantype, base, started)
+    return findings_url(scantype, base, started, asset_name=asset_name)

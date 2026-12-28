@@ -44,6 +44,16 @@ def test_unknown_scan_type_gives_no_link():
     assert findings_url("nonexistent", "https://x", START, NOW) is None
 
 
+def test_asset_name_limits_the_link_to_that_asset():
+    url = findings_url("sca", "https://app.demo.accuknox.com", START, NOW, asset_name="findings-link-test")
+    assert parse_qs(urlsplit(url).query)["asset__name"] == ["findings-link-test"]
+
+
+def test_no_asset_name_means_no_asset_filter():
+    url = findings_url("sca", "https://app.demo.accuknox.com", START, NOW)
+    assert "asset__name" not in url
+
+
 def test_special_characters_are_encoded():
     url = findings_url("iac", "https://x", START, NOW)
     assert "IAC+Scan" in url or "IAC%20Scan" in url
