@@ -4,7 +4,6 @@ import sys
 from aspm_cli.commands.base_command import BaseCommand
 from aspm_cli.utils.common import endpoint_from_token
 from aspm_cli.utils.logger import Logger
-from aspm_cli.utils.secret_flags import SecretOption
 from aspm_cli.utils.quality_gate import (
     DEFAULT_GATE_TIMEOUT,
     EXIT_OPERATIONAL,
@@ -26,10 +25,8 @@ def add_gate_arguments(parser):
     )
     parser.add_argument(
         "--gate-token",
-        action=SecretOption,
-        env_var="ACCUKNOX_GATE_TOKEN",
         help="User token for the quality-gate API when the upload token is not accepted there "
-        "(default: ACCUKNOX_GATE_TOKEN, which keeps it off the command line, else the upload token).",
+        "(default: ACCUKNOX_GATE_TOKEN, else the upload token).",
     )
     parser.add_argument(
         "--gate-on-timeout",
@@ -49,10 +46,7 @@ class GateCommand(BaseCommand):
 
     def configure_parser(self, parser):
         parser.add_argument("--endpoint", help="The URL of the Control Panel (default: read from the token).")
-        parser.add_argument(
-            "--token", action=SecretOption, env_var="ACCUKNOX_TOKEN",
-            help="The token for authenticating with the Control Panel. ACCUKNOX_TOKEN keeps it off the command line.",
-        )
+        parser.add_argument("--token", help="The token for authenticating with the Control Panel.")
         parser.add_argument("--tenant", help="Tenant ID [Optional]")
         parser.add_argument(
             "--cli-id",

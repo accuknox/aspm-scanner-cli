@@ -11,6 +11,17 @@ from aspm_cli.utils.version import get_version
 
 init(autoreset=True)
 
+# Options whose value is a secret, and the variable to use instead. Other programs on the machine can read
+# the command line, and shell history and CI logs keep it. The options still work, with a warning.
+SECRET_OPTIONS = {
+    "token": ("--token", "ACCUKNOX_TOKEN"),
+    "gate_token": ("--gate-token", "ACCUKNOX_GATE_TOKEN"),
+    "github_token": ("--github-token", "GITHUB_TOKEN"),
+    "llm_api_key": ("--llm-api-key", "LLM_API_KEY"),
+    "password": ("--password", "DAST_PASSWORD"),
+    "totp_secret": ("--totp-secret", "DAST_TOTP_SECRET"),
+}
+
 def main():
     clean_env_vars()
     print_banner()
@@ -34,6 +45,12 @@ def main():
     subparsers.metavar = "{" + ",".join(visible) + "}"
 
     args = parser.parse_args()
+    for dest, (option, env_var) in SECRET_OPTIONS.items():
+        if getattr(args, dest, None):
+            Logger.get_logger().warning(
+                f"{option} puts a secret on the command line, where other programs on this machine can read it "
+                f"and shell history and CI logs can keep it. Set the {env_var} environment variable instead."
+            )
 
     if hasattr(args, 'func'):
         try:

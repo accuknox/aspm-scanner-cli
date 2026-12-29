@@ -33,8 +33,7 @@ DAST_PASSWORD='token' accuknox-aspm-scanner scan dast --scan-type api --target h
 ```
 
 Credentials can be flags or exports. A flag wins over its variable; exports are safer, because flags
-show up in the process list and CI logs. `--password` and `--totp-secret` still work, and log a warning
-that names their variable.
+show up in the process list and CI logs.
 
 | Flag | Export |
 |---|---|
@@ -67,8 +66,8 @@ accuknox-aspm-scanner scan dast --scan-type baseline --target https://app.intern
   (`--options` without login, or `--scan-type api` without `--api-spec`).
 - API behind an internal CA: set `REQUESTS_CA_BUNDLE` to your CA file and it is used in the container too.
 
-With AccuKnox upload — `export` them once and omit the flags, or pass `--endpoint`/`--label`/`--token`
-explicitly. Keep the token in `ACCUKNOX_TOKEN`: `--token` puts it on the command line, and logs a warning. The endpoint is only needed when the token does not name the server, as on-prem:
+With AccuKnox upload — pass `--endpoint`/`--label`/`--token` explicitly, or `export` them once and
+omit the flags (both work identically). The endpoint is only needed when the token does not name the server, as on-prem:
 
 ```bash
 export ACCUKNOX_ENDPOINT=cspm.example.com  # on-prem only

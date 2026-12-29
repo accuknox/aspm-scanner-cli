@@ -13,7 +13,6 @@ from aspm_cli.utils.incremental import INCREMENTAL_SCANS, resolve_changed_files,
 from aspm_cli.utils.ingest_identity import collect_ingest_identity
 from aspm_cli.utils.logger import Logger
 from aspm_cli.utils.preview import preview_help
-from aspm_cli.utils.secret_flags import SecretOption
 from aspm_cli.utils.quality_gate import (
     EXIT_OPERATIONAL,
     GATE_SCANNERS,
@@ -101,10 +100,7 @@ class PipelineCommand(BaseCommand):
         )
         parser.add_argument("--endpoint", help="The URL of the Control Panel to push the scan results to (default: read from the token).")
         parser.add_argument("--label", help="The label created in AccuKnox for associating scan results.")
-        parser.add_argument(
-            "--token", action=SecretOption, env_var="ACCUKNOX_TOKEN",
-            help="The token for authenticating with the Control Panel. ACCUKNOX_TOKEN keeps it off the command line.",
-        )
+        parser.add_argument("--token", help="The token for authenticating with the Control Panel.")
         parser.add_argument("--tenant", help="Tenant ID [Optional]")
         parser.add_argument("--project-name", dest="project_name", help="Project name - required for the sbom scan")
         parser.add_argument(

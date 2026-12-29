@@ -34,8 +34,8 @@ accuknox-aspm-scanner decorate-pr \
 | `--mode` | `advisory` | `advisory` = comment only. `blocking` = `REQUEST_CHANGES` when a threshold below is exceeded. |
 | `--max-critical` / `--max-high` | `0` / `0` | Quality gate: zero-tolerance by default. |
 | `--max-medium` / `--max-low` | unlimited | Quality gate, optional. |
-| `--github-token` | `$GITHUB_TOKEN` | Needs `pull-requests: write`. Prefer the variable: the flag puts the token on the command line, and logs a warning. |
-| `--llm-api-key` | `$LLM_API_KEY` / `$OPENROUTER_API_KEY` | Optional. Set to have an LLM generate a remediation suggestion for SAST findings with no native fix (~90% of rules). **Unset = that step is skipped entirely — no LLM call, no cost, findings post as-is.** SAST-only; ignored for iac/sca/secret. Prefer the variables: the flag puts the key on the command line, and logs a warning. |
+| `--github-token` | `$GITHUB_TOKEN` | Needs `pull-requests: write`. |
+| `--llm-api-key` | `$LLM_API_KEY` / `$OPENROUTER_API_KEY` | Optional. Set to have an LLM generate a remediation suggestion for SAST findings with no native fix (~90% of rules). **Unset = that step is skipped entirely — no LLM call, no cost, findings post as-is.** SAST-only; ignored for iac/sca/secret. |
 | `--llm-model` | `openai/gpt-4o-mini` | Only used if `--llm-api-key` is set. **Set this explicitly unless `--llm-base-url` is also left unset** — the default is OpenRouter's own model naming, meaningless against any other endpoint. |
 | `--llm-base-url` | OpenRouter's endpoint | Any OpenAI-compatible chat-completions endpoint (OpenAI, Azure OpenAI, a self-hosted vLLM/Ollama server, Groq, Together, ...). **Set this explicitly for any key that isn't an OpenRouter key.** Leaving it unset sends `--llm-api-key` to OpenRouter's endpoint — a native OpenAI/Azure/self-hosted key sent there fails auth silently (a warning in the log, no crash, remediation just never shows up), not an obvious error. |
 | `--dry-run` | off | Print what would be posted (summary body + inline comment payloads), no API calls, no token required. |

@@ -246,10 +246,6 @@ If you do not use `--skip-upload`, you must provide:
 - `ACCUKNOX_TOKEN` or `--token`
 - `ACCUKNOX_ENDPOINT` or `--endpoint`, unless the token names it
 
-Keep the token in `ACCUKNOX_TOKEN` rather than `--token`: other programs on the machine can read a command line,
-and shell history and CI logs keep it. Every flag that takes a secret still works, and logs a warning that names
-its variable.
-
 ### Endpoint from the token
 
 AccuKnox tokens carry the Control Panel host in their `iss` claim (for example `cspm.demo.accuknox.com`).
@@ -275,7 +271,7 @@ ACCUKNOX_TOKEN=abcd1234 \
 accuknox-aspm-scanner scan iac --command "-d ." --container-mode
 ```
 
-Using flags before the scan name, with the token still in its variable:
+Using flags before the scan name:
 
 ```bash
 export ACCUKNOX_TOKEN=abcd1234
@@ -729,8 +725,7 @@ Flags used after `dast`:
 - `--login-url`, `--username`, `--password`, `--logged-in-regex`, `--logged-out-regex`, `--login-fallback-url`: simple login (all six)
 - `--zst-script`: recorded login (`.zst`) instead; login page, username and password are read from it
 - `--totp-secret`: secret key of the authenticator app, for MFA
-- Each login flag can be exported instead: `DAST_USERNAME`, `DAST_PASSWORD`, `DAST_ZST_SCRIPT`, ... Use `DAST_PASSWORD`
-  and `DAST_TOTP_SECRET` rather than `--password` and `--totp-secret`, which put the secret on the command line
+- Each login flag can be exported instead: `DAST_USERNAME`, `DAST_PASSWORD`, `DAST_ZST_SCRIPT`, ...
 - `--api-spec`: scan an API from its OpenAPI/Swagger definition; `--username`/`--password` sign in to it
 
 Recommended example:
