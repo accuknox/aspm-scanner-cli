@@ -1,3 +1,4 @@
+import hashlib
 import os
 import ssl
 import tempfile
@@ -34,7 +35,8 @@ class DownloadsUseTheContextTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, \
                 mock.patch.object(download.urllib.request, "urlopen", return_value=response) as urlopen:
             downloader = download.ToolDownloader.__new__(download.ToolDownloader)
-            downloader._download_file("https://example.invalid/tool.tar.gz", Path(tmp) / "tool.tar.gz")
+            downloader._download_file("https://example.invalid/tool.tar.gz", Path(tmp) / "tool.tar.gz",
+                                      hashlib.sha256(b"data").hexdigest())
         self.assertIs(urlopen.call_args.kwargs["context"], tls.download_context())
 
     def test_ai_sast_and_syft_downloads_pass_the_context(self):

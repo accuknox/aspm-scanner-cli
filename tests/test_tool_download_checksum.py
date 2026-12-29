@@ -37,14 +37,6 @@ def test_mismatching_download_is_deleted_and_refused(tmp_path, downloader):
     assert not dest.exists()
 
 
-def test_no_pinned_hash_keeps_the_old_behaviour(tmp_path, downloader):
-    source = tmp_path / "tool.bin"
-    source.write_bytes(b"x")
-    dest = tmp_path / "out.bin"
-    downloader._download_file(source.as_uri(), dest)
-    assert dest.exists()
-
-
 def test_every_linux_bundle_url_has_a_pinned_hash():
     assert set(ToolDownloader.TOOL_URLS["Linux"]) == set(LINUX_TARBALL_SHA256)
 

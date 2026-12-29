@@ -1,6 +1,7 @@
 import hashlib
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -21,7 +22,6 @@ CHECKOV_VERSION = "3.2.458"
 TRUFFLEHOG_VERSION = "3.90.3"
 TRIVY_VERSION = "0.69.3"
 GITLEAKS_VERSION = "8.24.2"
-SYFT_VERSION = "1.42.3"
 SONAR_SCANNER_VERSION = "7.1.0.4889"
 OPENGREP_VERSION_LINUX = "v1.0.0-alpha.14"
 OPENGREP_VERSION_DARWIN = "v1.22.0"
@@ -52,8 +52,10 @@ WINDOWS_SUPPORTED_TOOLS = frozenset({
 })
 
 
-# SHA-256 of the pinned release assets. Change a version or URL together with its hash: a download
-# that does not match is deleted and the install fails, so a swapped or truncated file never runs.
+# SHA-256 of every file the installers download. Change a version or URL together with its hash: a
+# download that does not match is deleted and the install fails, so a swapped or truncated file never
+# runs. A download with no pinned hash is refused (see ToolDownloader._download_file).
+# Syft and AI SAST are pinned in tool/syft.py and tool/ai_sast.py.
 # Trivy: from the release's own trivy_<version>_checksums.txt.
 TRIVY_SHA256 = {
     f"trivy_{TRIVY_VERSION}_macOS-64bit.tar.gz": "fec4a9f7569b624dd9d044fca019e5da69e032700edbb1d7318972c448ec2f4e",
@@ -72,17 +74,83 @@ LINUX_TARBALL_SHA256 = {
 }
 
 
+def github_asset(repo: str, tag: str, name: str) -> str:
+    return f"https://github.com/{repo}/releases/download/{tag}/{name}"
+
+
+def sonar_asset(name: str) -> str:
+    return f"https://binaries.sonarsource.com/Distribution/sonar-scanner-cli/{name}"
+
+
+# The macOS and Windows vendor downloads, by URL. TruffleHog and Gitleaks: from each release's own
+# checksums file. sonar-scanner: from the .sha256 file SonarSource publishes beside each zip. Checkov
+# and OpenGrep publish no checksum files, so these are the SHA-256 of their release assets.
+PINNED_SHA256 = {
+    github_asset("bridgecrewio/checkov", CHECKOV_VERSION, "checkov_darwin_X86_64.zip"):
+        "072b10b84cd62ead28bb5bba545ff56dfbca1ec3e4263ae3d839af130a85b4f8",
+    github_asset("bridgecrewio/checkov", CHECKOV_VERSION, "checkov_windows_X86_64.zip"):
+        "ac0125233fee42f08c29644cd5aee92d9346c299aefd6871af840d4356ff2320",
+    github_asset("opengrep/opengrep", OPENGREP_VERSION_DARWIN, "opengrep_osx_arm64"):
+        "6105ab78eca041fcb9f83055939088ba8f96a6cb66683ceced39652938b217ce",
+    github_asset("opengrep/opengrep", OPENGREP_VERSION_DARWIN, "opengrep_osx_x86"):
+        "e9733c7ac4ad16ac5bbbcbff0264478c7b524d6750f29c847f93aacee3315d2b",
+    github_asset("opengrep/opengrep", OPENGREP_VERSION_DARWIN, "opengrep_windows_x86.exe"):
+        "f4f91b0a6268318df1dbb63e11f0ba2e9fdc355fa27d1de8fe9abf6c8a8e9efa",
+    github_asset("trufflesecurity/trufflehog", f"v{TRUFFLEHOG_VERSION}", f"trufflehog_{TRUFFLEHOG_VERSION}_darwin_amd64.tar.gz"):
+        "81a4785dde9aa73ac29f303ed4fa2515d6a4c7ea4fed74c620338f6fe2cd7c8b",
+    github_asset("trufflesecurity/trufflehog", f"v{TRUFFLEHOG_VERSION}", f"trufflehog_{TRUFFLEHOG_VERSION}_darwin_arm64.tar.gz"):
+        "8cfc6739fdbfe490640933fb541ba06e0cf370491ac06e717d28567ebdee31d1",
+    github_asset("trufflesecurity/trufflehog", f"v{TRUFFLEHOG_VERSION}", f"trufflehog_{TRUFFLEHOG_VERSION}_windows_amd64.tar.gz"):
+        "7a628715dec7a079154e38d2547c0db35b3a3c428c2e0cc7594fb012e60decc0",
+    github_asset("gitleaks/gitleaks", f"v{GITLEAKS_VERSION}", f"gitleaks_{GITLEAKS_VERSION}_darwin_arm64.tar.gz"):
+        "90d13686937ac7429b97a3acbf1e1d0ce90d92ae2d0cf46a690bd8ae5230bea0",
+    github_asset("gitleaks/gitleaks", f"v{GITLEAKS_VERSION}", f"gitleaks_{GITLEAKS_VERSION}_darwin_x64.tar.gz"):
+        "bc3c46f8039ba716ba8461fa6745c9d1cfb90ca2f5f881d8d0cf66b7ba7b742c",
+    github_asset("gitleaks/gitleaks", f"v{GITLEAKS_VERSION}", f"gitleaks_{GITLEAKS_VERSION}_windows_x64.zip"):
+        "cc47fdc0364964e2d346fbbcbe4cc87f34d490b2647508fb05930d0ec2fbff07",
+    sonar_asset(f"sonar-scanner-cli-{SONAR_SCANNER_VERSION}-macosx-aarch64.zip"):
+        "9ad8c5da9e9665c065328b86adb3f33ef43801347ecb3ff1ec27d598ac37b449",
+    sonar_asset(f"sonar-scanner-cli-{SONAR_SCANNER_VERSION}-macosx-x64.zip"):
+        "08ad1e75994d91a17016ce55248d0827b62a757b263917234ea2d89bee8f136d",
+    sonar_asset(f"sonar-scanner-cli-{SONAR_SCANNER_VERSION}-windows-x64.zip"):
+        "64c5154d3d924eb2e03386f10eecb3ec4132298e2c1bf0b60a0d0195cd51a555",
+}
+
+OPENGREP_RULES_URL = f"https://api.github.com/repos/opengrep/opengrep-rules/tarball/{OPENGREP_RULES_COMMIT}"
+# GitHub builds this tarball on request, so its bytes may change while the files in it can't (they are
+# the commit's). Pin the files instead: see archive_tree_sha256.
+OPENGREP_RULES_TREE_SHA256 = "30e655499e1123823c3b58446fcbbd382959ce3d4a89e8479d1652272d6db505"
+
+
 class ChecksumMismatch(ValueError):
     """A downloaded file does not match its pinned SHA-256."""
 
 
-def syft_release_asset(system: str, arch: str) -> str:
-    """GitHub release filename for Anchore Syft (v{SYFT_VERSION})."""
-    syft_arch = "arm64" if arch == "arm64" else "amd64"
-    if system == "Windows":
-        return f"syft_{SYFT_VERSION}_windows_amd64.zip"
-    os_name = "darwin" if system == "Darwin" else "linux"
-    return f"syft_{SYFT_VERSION}_{os_name}_{syft_arch}.tar.gz"
+class UnpinnedDownload(ValueError):
+    """A download has no pinned SHA-256, so it is refused."""
+
+
+def archive_tree_sha256(tar_path) -> str:
+    """SHA-256 over every entry of a .tar.gz: its path (without the top-level folder) and its content.
+
+    The same files give the same digest whatever the archive's order, timestamps or compression. It is
+    read in memory, so nothing is written to disk before the check (on Windows, Defender quarantines
+    some of the rules repo's sample files as soon as they are written).
+    """
+    entries = []
+    with tarfile.open(tar_path, "r:gz") as tar:
+        for member in tar:
+            if member.isdir():
+                continue
+            name = member.name.split("/", 1)[1] if "/" in member.name else member.name
+            if member.isfile():
+                entries.append((name, "file", hashlib.sha256(tar.extractfile(member).read()).hexdigest()))
+            else:
+                entries.append((name, "link" if member.issym() or member.islnk() else "other", member.linkname))
+    digest = hashlib.sha256()
+    for name, kind, value in sorted(entries):
+        digest.update(f"{name}\0{kind}\0{value}\n".encode())
+    return digest.hexdigest()
 
 
 class ToolDownloader:
@@ -131,9 +199,6 @@ class ToolDownloader:
                 "Install Docker and run scans with --container-mode."
             )
             return False
-
-        if tool_type == "syft":
-            return self._install_syft(overwrite=overwrite)
 
         if self.is_windows:
             return self._download_windows_tool(tool_type, overwrite=overwrite)
@@ -216,19 +281,31 @@ class ToolDownloader:
                 return True
         return True
 
-    def _download_file(self, url: str, dest: Path, sha256: str = None):
+    def _fetch(self, url: str, dest: Path):
         Logger.get_logger().debug(f"Downloading {url}")
         # timeout is per socket read, so slow-but-moving big downloads still finish
         with urllib.request.urlopen(url, timeout=60, context=download_context()) as r, open(dest, "wb") as f:
             shutil.copyfileobj(r, f)
-        if sha256:
-            digest = hashlib.sha256()
-            with open(dest, "rb") as f:
-                for chunk in iter(lambda: f.read(1024 * 1024), b""):
-                    digest.update(chunk)
-            if digest.hexdigest() != sha256:
-                Path(dest).unlink(missing_ok=True)
-                raise ChecksumMismatch(f"Checksum mismatch for {url}; the download was discarded")
+
+    def _download_file(self, url: str, dest: Path, sha256):
+        """Download url to dest and check it against its pinned SHA-256. With no pin, nothing is downloaded."""
+        if not (isinstance(sha256, str) and re.fullmatch(r"[0-9a-f]{64}", sha256)):
+            raise UnpinnedDownload(f"No pinned SHA-256 for {url}; refusing to install an unverified file")
+        self._fetch(url, dest)
+        digest = hashlib.sha256()
+        with open(dest, "rb") as f:
+            for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                digest.update(chunk)
+        if digest.hexdigest() != sha256:
+            Path(dest).unlink(missing_ok=True)
+            raise ChecksumMismatch(f"Checksum mismatch for {url}; the download was discarded")
+
+    def _download_rules(self, tar_path: Path):
+        """The OpenGrep rules tarball, checked against the pinned SHA-256 of the files in it."""
+        self._fetch(OPENGREP_RULES_URL, tar_path)
+        if archive_tree_sha256(tar_path) != OPENGREP_RULES_TREE_SHA256:
+            Path(tar_path).unlink(missing_ok=True)
+            raise ChecksumMismatch(f"Checksum mismatch for {OPENGREP_RULES_URL}; the download was discarded")
 
     def _download_and_extract_tar_gz(self, url: str, extract_to: Path, tool_type: str) -> bool:
         with tempfile.NamedTemporaryFile(suffix=".tar.gz", delete=False) as tmp:
@@ -253,36 +330,6 @@ class ToolDownloader:
     def _chmod_x(self, path: Path):
         path.chmod(path.stat().st_mode | 0o111)
 
-    def _install_syft(self, overwrite=False) -> bool:
-        dest = self.install_dir / ("syft.exe" if self.is_windows else "syft")
-        if not self._prepare_destination(dest, "syft", overwrite):
-            return False
-        try:
-            arch = cpu_arch()
-        except ValueError as e:
-            Logger.get_logger().error(str(e))
-            return False
-        asset = syft_release_asset(self.system, arch)
-        url = f"https://github.com/anchore/syft/releases/download/v{SYFT_VERSION}/{asset}"
-        try:
-            with tempfile.TemporaryDirectory() as tmp:
-                archive_path = Path(tmp) / asset
-                self._download_file(url, archive_path)
-                if asset.endswith(".zip"):
-                    with zipfile.ZipFile(archive_path, "r") as zf:
-                        zf.extractall(tmp)
-                else:
-                    with tarfile.open(archive_path, "r:gz") as tar:
-                        tar.extractall(path=tmp)
-                src = self._find_extracted_file(Path(tmp), ["syft.exe", "syft"])
-                shutil.copy2(src, dest)
-                if not self.is_windows:
-                    self._chmod_x(dest)
-            return True
-        except Exception as e:
-            Logger.get_logger().error(f"Failed to install syft: {e}")
-            return False
-
     def _install_darwin_iac(self, arch: str) -> bool:
         """
         Install Checkov as ``iac``.
@@ -295,6 +342,7 @@ class ToolDownloader:
         venv_dir = self.install_dir / "iac-venv"
 
         if arch == "x86_64":
+            # The one install not pinned by hash: pip resolves Checkov's dependencies from PyPI.
             Logger.get_logger().info(
                 "Checkov's published Darwin standalone zip is arm64-only; "
                 f"installing Checkov {CHECKOV_VERSION} via pip for Intel Mac."
@@ -329,13 +377,10 @@ class ToolDownloader:
             "Installing Checkov Darwin standalone build "
             f"(asset name {zip_name}; binary is arm64)."
         )
-        url = (
-            f"https://github.com/bridgecrewio/checkov/releases/download/"
-            f"{CHECKOV_VERSION}/{zip_name}"
-        )
+        url = github_asset("bridgecrewio/checkov", CHECKOV_VERSION, zip_name)
         with tempfile.TemporaryDirectory() as tmp:
             zip_path = Path(tmp) / zip_name
-            self._download_file(url, zip_path)
+            self._download_file(url, zip_path, PINNED_SHA256.get(url))
             with zipfile.ZipFile(zip_path, "r") as zf:
                 zf.extractall(tmp)
             src = Path(tmp) / "dist" / "checkov"
@@ -350,22 +395,16 @@ class ToolDownloader:
 
     def _install_darwin_sast(self, arch: str) -> bool:
         binary_name = "opengrep_osx_arm64" if arch == "arm64" else "opengrep_osx_x86"
-        url = (
-            f"https://github.com/opengrep/opengrep/releases/download/"
-            f"{OPENGREP_VERSION_DARWIN}/{binary_name}"
-        )
+        url = github_asset("opengrep/opengrep", OPENGREP_VERSION_DARWIN, binary_name)
         sast_dir = self.install_dir / "sast"
         sast_dir.mkdir(parents=True, exist_ok=True)
         dest = sast_dir / "sast"
-        self._download_file(url, dest)
+        self._download_file(url, dest, PINNED_SHA256.get(url))
         self._chmod_x(dest)
 
-        rules_url = (
-            f"https://api.github.com/repos/opengrep/opengrep-rules/tarball/{OPENGREP_RULES_COMMIT}"
-        )
         with tempfile.TemporaryDirectory() as tmp:
             tar_path = Path(tmp) / "rules.tar.gz"
-            self._download_file(rules_url, tar_path)
+            self._download_rules(tar_path)
             extract_dir = Path(tmp) / "rules_extract"
             extract_dir.mkdir()
             with tarfile.open(tar_path, "r:gz") as tar:
@@ -388,13 +427,10 @@ class ToolDownloader:
     def _install_darwin_secret(self, arch: str) -> bool:
         hog_arch = "arm64" if arch == "arm64" else "amd64"
         tar_name = f"trufflehog_{TRUFFLEHOG_VERSION}_darwin_{hog_arch}.tar.gz"
-        url = (
-            f"https://github.com/trufflesecurity/trufflehog/releases/download/"
-            f"v{TRUFFLEHOG_VERSION}/{tar_name}"
-        )
+        url = github_asset("trufflesecurity/trufflehog", f"v{TRUFFLEHOG_VERSION}", tar_name)
         with tempfile.TemporaryDirectory() as tmp:
             tar_path = Path(tmp) / tar_name
-            self._download_file(url, tar_path)
+            self._download_file(url, tar_path, PINNED_SHA256.get(url))
             with tarfile.open(tar_path, "r:gz") as tar:
                 tar.extractall(path=tmp)
             src = Path(tmp) / "trufflehog"
@@ -422,13 +458,10 @@ class ToolDownloader:
     def _install_darwin_gitleaks(self, arch: str) -> bool:
         gl_arch = "arm64" if arch == "arm64" else "x64"
         tar_name = f"gitleaks_{GITLEAKS_VERSION}_darwin_{gl_arch}.tar.gz"
-        url = (
-            f"https://github.com/gitleaks/gitleaks/releases/download/"
-            f"v{GITLEAKS_VERSION}/{tar_name}"
-        )
+        url = github_asset("gitleaks/gitleaks", f"v{GITLEAKS_VERSION}", tar_name)
         with tempfile.TemporaryDirectory() as tmp:
             tar_path = Path(tmp) / tar_name
-            self._download_file(url, tar_path)
+            self._download_file(url, tar_path, PINNED_SHA256.get(url))
             with tarfile.open(tar_path, "r:gz") as tar:
                 tar.extractall(path=tmp)
             src = Path(tmp) / "gitleaks"
@@ -440,10 +473,10 @@ class ToolDownloader:
     def _install_darwin_sq_sast(self, arch: str) -> bool:
         sq_arch = "aarch64" if arch == "arm64" else "x64"
         zip_name = f"sonar-scanner-cli-{SONAR_SCANNER_VERSION}-macosx-{sq_arch}.zip"
-        url = f"https://binaries.sonarsource.com/Distribution/sonar-scanner-cli/{zip_name}"
+        url = sonar_asset(zip_name)
         with tempfile.TemporaryDirectory() as tmp:
             zip_path = Path(tmp) / zip_name
-            self._download_file(url, zip_path)
+            self._download_file(url, zip_path, PINNED_SHA256.get(url))
             with zipfile.ZipFile(zip_path, "r") as zf:
                 zf.extractall(tmp)
             # Prefer extracted dirs only (the zip filename also matches sonar-scanner*).
@@ -513,13 +546,10 @@ class ToolDownloader:
 
     def _install_windows_iac(self) -> bool:
         zip_name = "checkov_windows_X86_64.zip"
-        url = (
-            f"https://github.com/bridgecrewio/checkov/releases/download/"
-            f"{CHECKOV_VERSION}/{zip_name}"
-        )
+        url = github_asset("bridgecrewio/checkov", CHECKOV_VERSION, zip_name)
         with tempfile.TemporaryDirectory() as tmp:
             zip_path = Path(tmp) / zip_name
-            self._download_file(url, zip_path)
+            self._download_file(url, zip_path, PINNED_SHA256.get(url))
             with zipfile.ZipFile(zip_path, "r") as zf:
                 zf.extractall(tmp)
             src = self._find_extracted_file(Path(tmp), ["checkov.exe", "checkov"])
@@ -528,21 +558,15 @@ class ToolDownloader:
         return True
 
     def _install_windows_sast(self) -> bool:
-        url = (
-            f"https://github.com/opengrep/opengrep/releases/download/"
-            f"{OPENGREP_VERSION_DARWIN}/opengrep_windows_x86.exe"
-        )
+        url = github_asset("opengrep/opengrep", OPENGREP_VERSION_DARWIN, "opengrep_windows_x86.exe")
         sast_dir = self.install_dir / "sast"
         sast_dir.mkdir(parents=True, exist_ok=True)
         dest = sast_dir / "sast.exe"
-        self._download_file(url, dest)
+        self._download_file(url, dest, PINNED_SHA256.get(url))
 
-        rules_url = (
-            f"https://api.github.com/repos/opengrep/opengrep-rules/tarball/{OPENGREP_RULES_COMMIT}"
-        )
         with tempfile.TemporaryDirectory() as tmp:
             tar_path = Path(tmp) / "rules.tar.gz"
-            self._download_file(rules_url, tar_path)
+            self._download_rules(tar_path)
             extract_dir = Path(tmp) / "rules_extract"
             extract_dir.mkdir()
             with tarfile.open(tar_path, "r:gz") as tar:
@@ -572,13 +596,10 @@ class ToolDownloader:
 
     def _install_windows_secret(self) -> bool:
         tar_name = f"trufflehog_{TRUFFLEHOG_VERSION}_windows_amd64.tar.gz"
-        url = (
-            f"https://github.com/trufflesecurity/trufflehog/releases/download/"
-            f"v{TRUFFLEHOG_VERSION}/{tar_name}"
-        )
+        url = github_asset("trufflesecurity/trufflehog", f"v{TRUFFLEHOG_VERSION}", tar_name)
         with tempfile.TemporaryDirectory() as tmp:
             tar_path = Path(tmp) / tar_name
-            self._download_file(url, tar_path)
+            self._download_file(url, tar_path, PINNED_SHA256.get(url))
             with tarfile.open(tar_path, "r:gz") as tar:
                 tar.extractall(path=tmp)
             src = self._find_extracted_file(Path(tmp), ["trufflehog.exe", "trufflehog"])
@@ -601,13 +622,10 @@ class ToolDownloader:
 
     def _install_windows_gitleaks(self) -> bool:
         zip_name = f"gitleaks_{GITLEAKS_VERSION}_windows_x64.zip"
-        url = (
-            f"https://github.com/gitleaks/gitleaks/releases/download/"
-            f"v{GITLEAKS_VERSION}/{zip_name}"
-        )
+        url = github_asset("gitleaks/gitleaks", f"v{GITLEAKS_VERSION}", zip_name)
         with tempfile.TemporaryDirectory() as tmp:
             zip_path = Path(tmp) / zip_name
-            self._download_file(url, zip_path)
+            self._download_file(url, zip_path, PINNED_SHA256.get(url))
             with zipfile.ZipFile(zip_path, "r") as zf:
                 zf.extractall(tmp)
             src = self._find_extracted_file(Path(tmp), ["gitleaks.exe", "gitleaks"])
@@ -617,10 +635,10 @@ class ToolDownloader:
 
     def _install_windows_sq_sast(self) -> bool:
         zip_name = f"sonar-scanner-cli-{SONAR_SCANNER_VERSION}-windows-x64.zip"
-        url = f"https://binaries.sonarsource.com/Distribution/sonar-scanner-cli/{zip_name}"
+        url = sonar_asset(zip_name)
         with tempfile.TemporaryDirectory() as tmp:
             zip_path = Path(tmp) / zip_name
-            self._download_file(url, zip_path)
+            self._download_file(url, zip_path, PINNED_SHA256.get(url))
             with zipfile.ZipFile(zip_path, "r") as zf:
                 zf.extractall(tmp)
             extracted = next(
