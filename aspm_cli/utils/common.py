@@ -44,7 +44,7 @@ def _build_endpoint_url(endpoint, api_path):
     Build the full URL for API requests.
     If endpoint already includes protocol (http:// or https://), use it as-is.
     Otherwise, prepend https:// for production endpoints.
-    Raises EndpointNotAllowed for a host that ACCUKNOX_ALLOWED_ENDPOINTS does not list.
+    Raises EndpointNotAllowed for a host that is not an allowed endpoint.
     """
     if endpoint.startswith(("http://", "https://")):
         url = f"{endpoint}{api_path}"

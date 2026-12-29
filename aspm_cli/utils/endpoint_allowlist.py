@@ -1,7 +1,7 @@
 """The Control Panel hosts the CLI may send its token and scan results to.
 
-``ACCUKNOX_ALLOWED_ENDPOINTS`` lists them, separated by commas. Without it any host is allowed.
-The list applies to the endpoint wherever it comes from: ``--endpoint``, ``ACCUKNOX_ENDPOINT``,
+``DEFAULT_ALLOWED_ENDPOINTS`` lists them. It is empty here, so any host is allowed; a packaged build
+can set its own hosts in it. The list applies to the endpoint wherever it comes from: ``--endpoint``, ``ACCUKNOX_ENDPOINT``,
 or the host named in the token's ``iss`` claim, which the CLI reads without verifying it; and to
 the redirects the server answers with.
 
@@ -14,17 +14,14 @@ An entry is one of:
     https://cspm.example.com   that host over https only (http:// works the same way)
 """
 import ipaddress
-import os
 import re
 from urllib.parse import urljoin
 
 from urllib3.exceptions import LocationParseError
 from urllib3.util import parse_url
 
-ENV_VAR = "ACCUKNOX_ALLOWED_ENDPOINTS"
-
-# The list used when ACCUKNOX_ALLOWED_ENDPOINTS is unset or blank, in the same format. Empty: any host.
-# A packaged build can put its own hosts here; the variable still replaces them.
+# The hosts the CLI may send its token and results to. Empty: any host.
+# A packaged build can put its own hosts here; it can't be changed at run time.
 DEFAULT_ALLOWED_ENDPOINTS: tuple[str, ...] = ()
 
 _DEFAULT_PORTS = {"http": 80, "https": 443}
@@ -61,8 +58,8 @@ def _parse_entry(entry: str):
         or (match["wildcard"] and not re.search("[a-z]", match["host"]))  # "*.0.0.5" is not a domain
     ):
         raise EndpointNotAllowed(
-            f"{ENV_VAR} has an entry that is not a host: {entry!r}. "
-            "Write host, host:port, *.domain or https://host, separated by commas."
+            f"DEFAULT_ALLOWED_ENDPOINTS has an entry that is not a host: {entry!r}. "
+            "Write host, host:port, *.domain or https://host."
         )
     host = match["host"]
     if match["wildcard"]:
@@ -71,14 +68,8 @@ def _parse_entry(entry: str):
 
 
 def allowed_endpoints() -> list[str]:
-    """The entries in force: ACCUKNOX_ALLOWED_ENDPOINTS when set, else the default. Empty: any host."""
-    raw = os.environ.get(ENV_VAR, "")
-    if not raw.strip():
-        return [entry for entry in DEFAULT_ALLOWED_ENDPOINTS if entry.strip()]
-    entries = [part.strip() for part in raw.split(",") if part.strip()]
-    if not entries:
-        raise EndpointNotAllowed(f"{ENV_VAR} is set but lists no host.")
-    return entries
+    """The entries in force. Empty: any host."""
+    return [entry.strip() for entry in DEFAULT_ALLOWED_ENDPOINTS if entry.strip()]
 
 
 def _matches(entry, scheme: str, host: str, port: int) -> bool:
@@ -119,7 +110,7 @@ def check_endpoint_allowed(endpoint) -> None:
         shown = (f"[{host}]" if ":" in host else host) + (f":{parts.port}" if parts.port else "")
         raise EndpointNotAllowed(
             f"{parts.scheme}://{shown} is not an allowed endpoint (allowed: {', '.join(entries)}), "
-            f"so nothing is sent to it. Set {ENV_VAR} to change the list."
+            "so nothing is sent to it."
         )
 
 
