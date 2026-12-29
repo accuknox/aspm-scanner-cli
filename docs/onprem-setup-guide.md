@@ -156,7 +156,8 @@ accuknox-aspm-scanner scan --skip-upload --keep-results dast --scan-type baselin
 
 ```bash
 export SCAN_IMAGE=registry.local/sonarsource/sonar-scanner-cli:11.4
-accuknox-aspm-scanner scan --skip-upload --keep-results sq-sast --command "-Dsonar.projectKey=my-project -Dsonar.host.url=https://sonarqube.internal -Dsonar.token=$SONAR_TOKEN" --container-mode
+export SONAR_TOKEN=<TOKEN>
+accuknox-aspm-scanner scan --skip-upload --keep-results sq-sast --command "-Dsonar.projectKey=my-project -Dsonar.host.url=https://sonarqube.internal" --container-mode
 ```
 
 ### Upload to AccuKnox when the endpoint is reachable

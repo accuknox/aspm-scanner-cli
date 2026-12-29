@@ -7,6 +7,7 @@ from aspm_cli.pr_decorator.adapters import LOADERS_BY_SCANTYPE
 from aspm_cli.pr_decorator.remediation import DEFAULT_BASE_URL, DEFAULT_MODEL
 from aspm_cli.pr_decorator.render import DEFAULT_THRESHOLDS
 from aspm_cli.utils.preview import preview_enabled, preview_notice
+from aspm_cli.utils.secret_flags import SecretOption
 
 
 class PRDecoratorCommand(BaseCommand):
@@ -35,12 +36,16 @@ class PRDecoratorCommand(BaseCommand):
         parser.add_argument("--max-high", type=int, default=DEFAULT_THRESHOLDS["HIGH"])
         parser.add_argument("--max-medium", type=int, default=DEFAULT_THRESHOLDS["MEDIUM"])
         parser.add_argument("--max-low", type=int, default=DEFAULT_THRESHOLDS["LOW"])
-        parser.add_argument("--github-token", help="Needs pull-requests:write. Defaults to $GITHUB_TOKEN.")
         parser.add_argument(
-            "--llm-api-key",
+            "--github-token", action=SecretOption, env_var="GITHUB_TOKEN",
+            help="Needs pull-requests:write. Defaults to $GITHUB_TOKEN, which keeps it off the command line.",
+        )
+        parser.add_argument(
+            "--llm-api-key", action=SecretOption, env_var="LLM_API_KEY",
             help="Optional. If set, calls an LLM to generate a remediation suggestion for SAST "
                  "findings with no native fix. Unset (default) = that step is skipped entirely - "
-                 "no LLM call, no cost, findings post as-is. Defaults to $LLM_API_KEY/$OPENROUTER_API_KEY.",
+                 "no LLM call, no cost, findings post as-is. Defaults to $LLM_API_KEY/$OPENROUTER_API_KEY, "
+                 "which keep it off the command line.",
         )
         parser.add_argument("--llm-model", default=None,
                              help=f"Only used if --llm-api-key is set. Default: {DEFAULT_MODEL}.")

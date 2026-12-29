@@ -246,6 +246,10 @@ If you do not use `--skip-upload`, you must provide:
 - `ACCUKNOX_TOKEN` or `--token`
 - `ACCUKNOX_ENDPOINT` or `--endpoint`, unless the token names it
 
+Keep the token in `ACCUKNOX_TOKEN` rather than `--token`: other programs on the machine can read a command line,
+and shell history and CI logs keep it. Every flag that takes a secret still works, and logs a warning that names
+its variable.
+
 ### Endpoint from the token
 
 AccuKnox tokens carry the Control Panel host in their `iss` claim (for example `cspm.demo.accuknox.com`).
@@ -271,10 +275,11 @@ ACCUKNOX_TOKEN=abcd1234 \
 accuknox-aspm-scanner scan iac --command "-d ." --container-mode
 ```
 
-Using flags before the scan name:
+Using flags before the scan name, with the token still in its variable:
 
 ```bash
-accuknox-aspm-scanner scan --endpoint cspm.accuknox.com --label POC --token abcd1234 iac --command "-d ." --container-mode
+export ACCUKNOX_TOKEN=abcd1234
+accuknox-aspm-scanner scan --endpoint cspm.accuknox.com --label POC iac --command "-d ." --container-mode
 ```
 
 ## Scan Reference
@@ -724,7 +729,8 @@ Flags used after `dast`:
 - `--login-url`, `--username`, `--password`, `--logged-in-regex`, `--logged-out-regex`, `--login-fallback-url`: simple login (all six)
 - `--zst-script`: recorded login (`.zst`) instead; login page, username and password are read from it
 - `--totp-secret`: secret key of the authenticator app, for MFA
-- Each login flag can be exported instead: `DAST_USERNAME`, `DAST_PASSWORD`, `DAST_ZST_SCRIPT`, ...
+- Each login flag can be exported instead: `DAST_USERNAME`, `DAST_PASSWORD`, `DAST_ZST_SCRIPT`, ... Use `DAST_PASSWORD`
+  and `DAST_TOTP_SECRET` rather than `--password` and `--totp-secret`, which put the secret on the command line
 - `--api-spec`: scan an API from its OpenAPI/Swagger definition; `--username`/`--password` sign in to it
 
 Recommended example:
@@ -742,11 +748,10 @@ ACCUKNOX_ENDPOINT=cspm.accuknox.com ACCUKNOX_LABEL=POC ACCUKNOX_TOKEN=abcd1234 a
 Authenticated scan:
 
 ```bash
-accuknox-aspm-scanner scan dast \
+DAST_PASSWORD='...' accuknox-aspm-scanner scan dast \
   --scan-type baseline --target https://example.com --options "-m 5" \
   --login-url "https://example.com/login" \
   --username "user@example.com" \
-  --password "..." \
   --login-fallback-url "https://example.com/account" \
   --logged-in-regex "user@example\.com" --logged-out-regex "Sign In"
 ```
@@ -754,10 +759,9 @@ accuknox-aspm-scanner scan dast \
 Authenticated API scan:
 
 ```bash
-accuknox-aspm-scanner scan dast \
+DAST_PASSWORD='...' accuknox-aspm-scanner scan dast \
   --scan-type api --target https://api.example.com --api-spec openapi.json \
-  --username "user@example.com" \
-  --password "..."
+  --username "user@example.com"
 ```
 
 ### SonarQube SAST Scan
@@ -802,6 +806,10 @@ accuknox-aspm-scanner scan sq-sast --project <PROJECT_KEY>
 | Token | `-Dsonar.token`, `SONAR_TOKEN`, `SQ_AUTH_TOKEN` |
 | Organization (SonarCloud) | `organization` in the `--project` URL, `-Dsonar.organization`, `SONAR_ORGANIZATION`, `SQ_ORG` |
 
+Keep the token in `SONAR_TOKEN` (or `SQ_AUTH_TOKEN`), not in `--command`. The CLI gives it to sonar-scanner as
+`SONAR_TOKEN` in its environment, with or without `--container-mode`, so it stays off the command line. A
+`-Dsonar.token` in `--command` still works and logs a warning.
+
 Results come from the SonarQube project's **main branch**.
 
 An SSH repository URL (`git@host:org/repo.git`) is sent as `https://host/org/repo.git`, because AccuKnox can't import SonarQube results with an SSH URL. AccuKnox currently links findings only for git hosts named `github…`, `gitlab…` or `bitbucket…`. For any other host it doesn't import findings that have a file location, and the CLI logs a warning.
@@ -813,20 +821,22 @@ When `sq-sast` also runs the SonarQube scan (`--command` without `--skip-sonar-s
 Typical `--command` value:
 
 ```bash
--Dsonar.projectKey=<PROJECT_KEY> -Dsonar.host.url=<HOST_URL> -Dsonar.token=<TOKEN> -Dsonar.organization=<ORG_ID>
+-Dsonar.projectKey=<PROJECT_KEY> -Dsonar.host.url=<HOST_URL> -Dsonar.organization=<ORG_ID>
 ```
 
 Example:
 
 ```bash
-accuknox-aspm-scanner scan --skip-upload --keep-results sq-sast --command "-Dsonar.projectKey=<PROJECT_KEY> -Dsonar.host.url=<HOST_URL> -Dsonar.token=<TOKEN> -Dsonar.organization=<ORG_ID>"
+export SONAR_TOKEN=<TOKEN>
+accuknox-aspm-scanner scan --skip-upload --keep-results sq-sast --command "-Dsonar.projectKey=<PROJECT_KEY> -Dsonar.host.url=<HOST_URL> -Dsonar.organization=<ORG_ID>"
 ```
 
 Fail the pipeline when Critical/Blocker issues (or High hotspots) are found:
 
 ```bash
+export SONAR_TOKEN=<TOKEN>
 accuknox-aspm-scanner scan --skip-upload --keep-results sq-sast \
-  --command "-Dsonar.projectKey=<PROJECT_KEY> -Dsonar.host.url=<HOST_URL> -Dsonar.token=<TOKEN> -Dsonar.organization=<ORG_ID>" \
+  --command "-Dsonar.projectKey=<PROJECT_KEY> -Dsonar.host.url=<HOST_URL> -Dsonar.organization=<ORG_ID>" \
   --severity "CRITICAL,BLOCKER,HIGH"
 ```
 
@@ -836,7 +846,8 @@ Container mode with AccuKnox upload:
 ACCUKNOX_ENDPOINT=cspm.accuknox.com \
 ACCUKNOX_LABEL=POC \
 ACCUKNOX_TOKEN=abcd1234 \
-accuknox-aspm-scanner scan sq-sast --command "-Dsonar.projectKey=<PROJECT_KEY> -Dsonar.host.url=<HOST_URL> -Dsonar.token=<TOKEN> -Dsonar.organization=<ORG_ID>" --container-mode
+SONAR_TOKEN=<TOKEN> \
+accuknox-aspm-scanner scan sq-sast --command "-Dsonar.projectKey=<PROJECT_KEY> -Dsonar.host.url=<HOST_URL> -Dsonar.organization=<ORG_ID>" --container-mode
 ```
 
 ## Preview features
@@ -1090,7 +1101,8 @@ SonarQube SAST against self-hosted SonarQube:
 
 ```bash
 export SCAN_IMAGE=registry.local/sonarsource/sonar-scanner-cli:11.4
-accuknox-aspm-scanner scan --skip-upload --keep-results sq-sast --command "-Dsonar.projectKey=my-project -Dsonar.host.url=https://sonarqube.internal -Dsonar.token=$SONAR_TOKEN" --container-mode
+export SONAR_TOKEN=<TOKEN>
+accuknox-aspm-scanner scan --skip-upload --keep-results sq-sast --command "-Dsonar.projectKey=my-project -Dsonar.host.url=https://sonarqube.internal" --container-mode
 ```
 
 ### On-prem notes

@@ -17,6 +17,8 @@ _UI_ROUTES = {
 TOKEN_ENV_VARS = ("SONAR_TOKEN", "SQ_AUTH_TOKEN")
 HOST_ENV_VARS = ("SONAR_HOST_URL", "SQ_URL")
 ORG_ENV_VARS = ("SONAR_ORGANIZATION", "SQ_ORG")
+# Properties that hold credentials. In a command line, other programs on the machine can read them.
+SECRET_PROPERTIES = ("sonar.token", "sonar.login", "sonar.password")
 
 
 @dataclass
@@ -81,14 +83,40 @@ def parse_project_url(url: str) -> tuple[str, str, Optional[str]]:
     return host, key, org
 
 
+def _defines(args: list[str]):
+    """(index, prefix, name, value) of each property in sonar-scanner arguments.
+
+    The scanner takes -Dname=value, -D name=value and --define name=value. ``index`` is the argument
+    that holds name=value and ``prefix`` what comes before the name in it ("-D" or "").
+    """
+    i = 0
+    while i < len(args):
+        arg, prefix = args[i], "-D"
+        if arg in ("-D", "--define") and i + 1 < len(args):
+            i += 1
+            arg, prefix = args[i], ""
+        elif not arg.startswith("-D"):
+            i += 1
+            continue
+        name_value = arg[len(prefix):]
+        if "=" in name_value:
+            name, value = name_value.split("=", 1)
+            yield i, prefix, name, value
+        i += 1
+
+
 def parse_sonar_properties(command: Optional[str]) -> dict:
     """Map of -D properties in a sonar-scanner command (e.g. {"sonar.projectKey": "foo"})."""
-    props = {}
-    for arg in shlex.split(command or ""):
-        if arg.startswith("-D") and "=" in arg:
-            name, value = arg[2:].split("=", 1)
-            props[name] = value
-    return props
+    return {name: value for _, _, name, value in _defines(shlex.split(command or ""))}
+
+
+def mask_secret_properties(args: list[str]) -> list[str]:
+    """A copy of sonar-scanner arguments with the credential values replaced by ***, for logs."""
+    masked = list(args)
+    for i, prefix, name, _ in _defines(args):
+        if name in SECRET_PROPERTIES:
+            masked[i] = f"{prefix}{name}=***"
+    return masked
 
 
 def resolve_sonar_target(project: Optional[str], command: Optional[str]) -> SonarTarget:

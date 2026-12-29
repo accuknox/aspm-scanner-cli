@@ -13,7 +13,13 @@ from aspm_cli.utils import docker_pull
 from aspm_cli.utils.docker_runtime import build_docker_run_prefix
 from aspm_cli.utils.logger import Logger
 from aspm_cli.utils.subprocess_utils import utf8_text
-from aspm_cli.utils.sonar_target import resolve_sonar_target
+from aspm_cli.utils.secret_flags import warn_secret_on_command_line
+from aspm_cli.utils.sonar_target import (
+    SECRET_PROPERTIES,
+    mask_secret_properties,
+    parse_sonar_properties,
+    resolve_sonar_target,
+)
 from aspm_cli.utils.ingest_identity import https_repo_url
 from aspm_cli.utils.tls import download_context
 from urllib.parse import urlencode, urlsplit
@@ -34,7 +40,8 @@ class SQSASTScanner:
     def __init__(self, skip_sonar_scan, command, container_mode=False, repo_url=None, branch=None,
                  commit_sha=None, pipeline_url=None, severity=None, project=None):
         """
-        :param command: Raw command string (e.g., "-Dsonar.projectKey=... -Dsonar.token=...").
+        :param command: Raw command string (e.g., "-Dsonar.projectKey=... -Dsonar.host.url=...").
+            The token is best left out of it: one from SONAR_TOKEN reaches the scanner through its environment.
             Optional: without it the SonarQube scan is skipped and existing results are fetched.
         :param project: SonarQube project key or project URL to fetch results for
         :param container_mode: If True, run sonar-scanner natively instead of Docker
@@ -65,6 +72,16 @@ class SQSASTScanner:
         self.sonar_token = target.token
         self.sonar_host_url = target.host_url
         self.sonar_org_id = target.organization
+
+        # Credentials in the command are on the command line. A token from the environment is
+        # handed to sonar-scanner as SONAR_TOKEN instead.
+        command_props = parse_sonar_properties(self.command)
+        secrets = [name for name in SECRET_PROPERTIES if name in command_props]
+        if secrets:
+            warn_secret_on_command_line(
+                "/".join(f"-D{name}" for name in secrets) + " in the SonarQube scanner arguments", "SONAR_TOKEN"
+            )
+        self._env_token = None if {"sonar.token", "sonar.login"} & command_props.keys() else self.sonar_token
 
     def run(self):
         try:
@@ -108,18 +125,21 @@ class SQSASTScanner:
             Logger.get_logger().debug("Starting SonarQube-based AccuKnox SAST scan...")
 
             cmd = shlex.split(self.command)
+            env = {**os.environ, "SONAR_TOKEN": self._env_token} if self._env_token else None
 
             if self.container_mode:
                 docker_pull(self.sast_image)
                 cmd = build_docker_run_prefix(workdir="/usr/src", host_path=os.getcwd())
+                if env:
+                    cmd.extend(["-e", "SONAR_TOKEN"])  # docker copies the value from its own environment
                 cmd.append(self.sast_image)
                 cmd.extend(shlex.split(self.command))
             else:
                 cmd = [ToolManager.get_path("sq-sast")] + cmd
 
-            Logger.get_logger().debug(f"Running scan: {' '.join(cmd)}")
+            Logger.get_logger().debug(f"Running scan: {' '.join(mask_secret_properties(cmd))}")
             self._scan_started_at = time.time()
-            result = subprocess.run(cmd, capture_output=True, **utf8_text())
+            result = subprocess.run(cmd, capture_output=True, env=env, **utf8_text())
             self._scanner_output = result.stdout or ""
 
             if result.stdout:

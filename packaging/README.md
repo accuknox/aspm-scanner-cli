@@ -31,7 +31,8 @@ macOS Gatekeeper: a binary downloaded through a browser carries a quarantine fla
 
 ## Use
 
-Configure the upload target once (or pass `--endpoint --label --token`):
+Configure the upload target once (or pass `--endpoint --label`; keep the token in `ACCUKNOX_TOKEN`, since
+`--token` puts it on the command line):
 
 ```bash
 export ACCUKNOX_ENDPOINT=cspm.accuknox.com

@@ -8,6 +8,7 @@ from aspm_cli.dast_runner.common import is_regex
 from aspm_cli.dast_runner.zest import take_credentials
 from aspm_cli.scanners.base_scanner import BaseScanner
 from aspm_cli.utils.config import ConfigValidator
+from aspm_cli.utils.secret_flags import SecretOption
 from aspm_cli.scan.dast import DASTScanner as OriginalDASTScanner # Import original scanner logic
 
 SCRIPTS = {"baseline": "zap-baseline.py", "full": "zap-full-scan.py", "api": "zap-api-scan.py"}
@@ -37,7 +38,10 @@ class DASTScanner(BaseScanner):
         login = parser.add_argument_group("login (each can be exported instead, e.g. DAST_USERNAME for --username)")
         login.add_argument("--login-url", metavar="URL", help="Login page, e.g. https://example.com/login")
         login.add_argument("--username", help="User to scan as")
-        login.add_argument("--password", help="Password. For an API without --username: its token or API key")
+        login.add_argument(
+            "--password", action=SecretOption, env_var="DAST_PASSWORD",
+            help="Password. For an API without --username: its token or API key. DAST_PASSWORD keeps it off the command line",
+        )
         login.add_argument("--logged-in-regex", metavar="REGEX", help="Text only a logged-in user sees, e.g. Welcome or Dashboard")
         login.add_argument("--logged-out-regex", metavar="REGEX", help="Text only a logged-out user sees, e.g. Login or Sign In")
         login.add_argument("--login-fallback-url", metavar="URL", help="Page after login to look for those texts on")
@@ -45,7 +49,10 @@ class DASTScanner(BaseScanner):
             "--zst-script", metavar="FILE_OR_NAME",
             help="Recorded login (.zst), instead of all of the above: the login page, username and password are read from it"
         )
-        login.add_argument("--totp-secret", help="Secret key of the authenticator app, for a login with MFA")
+        login.add_argument(
+            "--totp-secret", action=SecretOption, env_var="DAST_TOTP_SECRET",
+            help="Secret key of the authenticator app, for a login with MFA. DAST_TOTP_SECRET keeps it off the command line",
+        )
 
         advanced = parser.add_argument_group("advanced")
         advanced.add_argument(
