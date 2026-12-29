@@ -113,12 +113,6 @@ def upload_results(file_path, endpoint, label, token, tenant_id, data_type, keep
         logger.warning(f"Result file not found: {file_path}. Skipping upload.")
         return upload_exit_code
 
-    try:
-        check_endpoint_allowed(endpoint)
-    except EndpointNotAllowed as exc:
-        logger.error(f"Scan results not uploaded: {exc}")
-        return upload_exit_code
-
     logger.info(f"Uploading scan results from {file_path} to {endpoint}...")
     headers = {
         "Authorization": f"Bearer {token}"

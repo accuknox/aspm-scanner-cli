@@ -1,17 +1,7 @@
 """The Control Panel hosts the CLI may send its token and scan results to.
 
-``DEFAULT_ALLOWED_ENDPOINTS`` lists them. It is empty here, so any host is allowed; a packaged build
-can set its own hosts in it. The list applies to the endpoint wherever it comes from: ``--endpoint``, ``ACCUKNOX_ENDPOINT``,
-or the host named in the token's ``iss`` claim, which the CLI reads without verifying it; and to
-the redirects the server answers with.
-
-An entry is one of:
-
-    cspm.example.com           that host, on any port
-    cspm.example.com:8443      that host, on that port only
-    *.example.com              any subdomain of example.com, not example.com itself
-    10.0.0.5, [fd00::5]:8443   an IP address, with or without a port
-    https://cspm.example.com   that host over https only (http:// works the same way)
+An entry is a host, ``*.example.com`` (any subdomain, not example.com itself) or an IP address. It can have
+a port (``cspm.example.com:8443``: only that one) and a scheme (``https://cspm.example.com``: never http).
 """
 import ipaddress
 import re
@@ -20,21 +10,10 @@ from urllib.parse import urljoin
 from urllib3.exceptions import LocationParseError
 from urllib3.util import parse_url
 
-# The hosts the CLI may send its token and results to. Empty: any host.
-# A packaged build can put its own hosts here; it can't be changed at run time.
+# Empty: any host. A packaged build sets its own hosts here; nothing changes them at run time.
 DEFAULT_ALLOWED_ENDPOINTS: tuple[str, ...] = ()
 
-_DEFAULT_PORTS = {"http": 80, "https": 443}
-_LABEL = r"[a-z0-9_](?:[a-z0-9_-]*[a-z0-9_])?"
-_ENTRY = re.compile(
-    rf"(?:(?P<scheme>https?)://)?"
-    rf"(?P<host>(?P<wildcard>\*\.)?{_LABEL}(?:\.{_LABEL})*\.?|\[[0-9a-f:.]+\])"
-    rf"(?::(?P<port>\d{{1,5}}))?/?"
-)
-# Never part of a host name, and URL parsers read them differently: urllib3, which requests uses, ends the
-# host at a backslash and urllib.parse does not. An endpoint has no use for them, so they are refused
-# rather than read one way or the other.
-_UNSAFE = re.compile(r"[\\\s\x00-\x1f\x7f]")
+_ENTRY = re.compile(r"(?:(https?)://)?(\*(?:\.[\w-]+)*\.[a-z][\w-]*|[\w.-]+|\[[0-9a-f:.]+\])(?::(\d+))?/?", re.ASCII)
 
 
 class EndpointNotAllowed(ValueError):
@@ -49,83 +28,37 @@ def _normal_host(host: str) -> str:
         return host
 
 
-def _parse_entry(entry: str):
+def _matches(entry: str, scheme: str, host: str, port: int) -> bool:
     match = _ENTRY.fullmatch(entry.lower())
-    port = int(match["port"]) if match and match["port"] else None
-    if (
-        not match
-        or (port is not None and not 0 < port < 65536)
-        or (match["wildcard"] and not re.search("[a-z]", match["host"]))  # "*.0.0.5" is not a domain
-    ):
-        raise EndpointNotAllowed(
-            f"DEFAULT_ALLOWED_ENDPOINTS has an entry that is not a host: {entry!r}. "
-            "Write host, host:port, *.domain or https://host."
-        )
-    host = match["host"]
-    if match["wildcard"]:
-        return match["scheme"], "*." + _normal_host(host[2:]), port
-    return match["scheme"], _normal_host(host), port
-
-
-def allowed_endpoints() -> list[str]:
-    """The entries in force. Empty: any host."""
-    return [entry.strip() for entry in DEFAULT_ALLOWED_ENDPOINTS if entry.strip()]
-
-
-def _matches(entry, scheme: str, host: str, port: int) -> bool:
-    entry_scheme, entry_host, entry_port = entry
-    if entry_scheme not in (None, scheme) or entry_port not in (None, port):
+    if not match:
+        raise EndpointNotAllowed(f"DEFAULT_ALLOWED_ENDPOINTS has an entry that is not a host: {entry!r}.")
+    entry_scheme, entry_host, entry_port = match.groups()
+    if entry_scheme not in (None, scheme) or entry_port not in (None, str(port)):
         return False
-    if entry_host.startswith("*."):
-        return host.endswith(entry_host[1:])
-    return host == entry_host
+    return host.endswith(entry_host[1:]) if entry_host.startswith("*") else host == _normal_host(entry_host)
 
 
-def check_endpoint_allowed(endpoint) -> None:
-    """Raise EndpointNotAllowed unless the endpoint's host is allowed. Does nothing without a list or an endpoint.
-
-    The endpoint is read as requests reads it (with urllib3's parser), and as every Control Panel request
-    builds it: https:// is assumed when it does not start with http:// or https://.
-    """
-    if not endpoint:
+def check_endpoint_allowed(url: str) -> None:
+    """Raise EndpointNotAllowed unless the list is empty or has the URL's host."""
+    if not DEFAULT_ALLOWED_ENDPOINTS:
         return
-    entries = allowed_endpoints()
-    if not entries:
-        return
-    parsed = [_parse_entry(entry) for entry in entries]
-    url = endpoint if endpoint.startswith(("http://", "https://")) else f"https://{endpoint}"
     try:
-        if _UNSAFE.search(url):
-            raise ValueError("unsafe character")
-        parts = parse_url(url)
-        host = _normal_host(parts.host or "")
-        if not host or not host.isascii():
-            raise ValueError("no host")
-    except (LocationParseError, ValueError):
-        raise EndpointNotAllowed(
-            f"The endpoint {endpoint!r} has no host name the CLI can check, so nothing is sent to it."
-        ) from None
-    port = parts.port or _DEFAULT_PORTS[parts.scheme]
-    if not any(_matches(entry, parts.scheme, host, port) for entry in parsed):
-        shown = (f"[{host}]" if ":" in host else host) + (f":{parts.port}" if parts.port else "")
-        raise EndpointNotAllowed(
-            f"{parts.scheme}://{shown} is not an allowed endpoint (allowed: {', '.join(entries)}), "
-            "so nothing is sent to it."
-        )
+        parts = parse_url(url)  # the parser requests uses, so both see the same host
+    except LocationParseError:
+        parts = None
+    # URL parsers disagree on backslashes, spaces and control characters, and no endpoint needs them.
+    if not parts or not parts.host or re.search(r"[\\\s\x00-\x1f\x7f]", url):
+        raise EndpointNotAllowed(f"The endpoint {url!r} has no host name the CLI can check, so nothing is sent to it.")
+    target = parts.scheme, _normal_host(parts.host), parts.port or {"http": 80, "https": 443}.get(parts.scheme)
+    if not any([_matches(entry, *target) for entry in DEFAULT_ALLOWED_ENDPOINTS]):  # a list: reads every entry
+        raise EndpointNotAllowed(f"{parts.scheme}://{parts.netloc} is not an allowed endpoint "
+                                 f"(allowed: {', '.join(DEFAULT_ALLOWED_ENDPOINTS)}), so nothing is sent to it.")
 
 
 def check_redirect(response, *args, **kwargs):
-    """A requests response hook that refuses to follow a redirect to a host that is not allowed.
-
-    requests follows redirects to any host, and on a 307 or 308 it sends the request body there again.
-    """
+    """A requests response hook. requests follows redirects to any host, and a 307 or 308 sends the body again."""
     if response.is_redirect:
-        target = urljoin(response.url, response.headers["location"])
-        scheme, _, rest = target.partition(":")
-        if scheme.lower() in _DEFAULT_PORTS:  # requests follows "HTTPS://..." too
-            target = f"{scheme.lower()}:{rest}"
         try:
-            check_endpoint_allowed(target)
+            check_endpoint_allowed(urljoin(response.url, response.headers["location"]))
         except EndpointNotAllowed as exc:
             raise EndpointNotAllowed(f"The server redirected the request. {exc}") from None
-    return response

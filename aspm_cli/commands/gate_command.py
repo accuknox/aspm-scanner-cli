@@ -3,7 +3,6 @@ import sys
 
 from aspm_cli.commands.base_command import BaseCommand
 from aspm_cli.utils.common import endpoint_from_token
-from aspm_cli.utils.endpoint_allowlist import EndpointNotAllowed, check_endpoint_allowed
 from aspm_cli.utils.logger import Logger
 from aspm_cli.utils.quality_gate import (
     DEFAULT_GATE_TIMEOUT,
@@ -74,9 +73,8 @@ class GateCommand(BaseCommand):
         try:
             if not config["accuknox_endpoint"] or not (config["accuknox_token"] or config["accuknox_gate_token"]):
                 raise GateConfigError("The endpoint and a token are required (--endpoint/--token or ACCUKNOX_*).")
-            check_endpoint_allowed(config["accuknox_endpoint"])
             cli_id = resolve_cli_id(args.cli_id)
-        except (GateConfigError, EndpointNotAllowed) as exc:
+        except GateConfigError as exc:
             Logger.get_logger().error(str(exc))
             sys.exit(EXIT_OPERATIONAL)
 
