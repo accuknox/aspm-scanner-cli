@@ -23,8 +23,7 @@ class SQSASTScanner(BaseScanner):
             "--command",
             type=str,
             default="",
-            help="Arguments to pass to the SQ scanner (e.g., '-Dsonar.projectKey='<PROJECT KEY>' -Dsonar.host.url=<HOST URL> -Dsonar.organization=<ORG ID>'). "
-                 "Set the token as SONAR_TOKEN rather than -Dsonar.token, which puts it on the command line. Optional with --project."
+            help="Arguments to pass to the SQ scanner (e.g., '-Dsonar.projectKey='<PROJECT KEY>' -Dsonar.host.url=<HOST URL> -Dsonar.token=<TOKEN> -Dsonar.organization=<ORG ID>'). Optional with --project."
         )
         parser.add_argument(
             "--container-mode",

@@ -806,10 +806,6 @@ accuknox-aspm-scanner scan sq-sast --project <PROJECT_KEY>
 | Token | `-Dsonar.token`, `SONAR_TOKEN`, `SQ_AUTH_TOKEN` |
 | Organization (SonarCloud) | `organization` in the `--project` URL, `-Dsonar.organization`, `SONAR_ORGANIZATION`, `SQ_ORG` |
 
-Keep the token in `SONAR_TOKEN` (or `SQ_AUTH_TOKEN`), not in `--command`. The CLI gives it to sonar-scanner as
-`SONAR_TOKEN` in its environment, with or without `--container-mode`, so it stays off the command line. A
-`-Dsonar.token` in `--command` still works and logs a warning.
-
 Results come from the SonarQube project's **main branch**.
 
 An SSH repository URL (`git@host:org/repo.git`) is sent as `https://host/org/repo.git`, because AccuKnox can't import SonarQube results with an SSH URL. AccuKnox currently links findings only for git hosts named `github…`, `gitlab…` or `bitbucket…`. For any other host it doesn't import findings that have a file location, and the CLI logs a warning.
@@ -821,22 +817,20 @@ When `sq-sast` also runs the SonarQube scan (`--command` without `--skip-sonar-s
 Typical `--command` value:
 
 ```bash
--Dsonar.projectKey=<PROJECT_KEY> -Dsonar.host.url=<HOST_URL> -Dsonar.organization=<ORG_ID>
+-Dsonar.projectKey=<PROJECT_KEY> -Dsonar.host.url=<HOST_URL> -Dsonar.token=<TOKEN> -Dsonar.organization=<ORG_ID>
 ```
 
 Example:
 
 ```bash
-export SONAR_TOKEN=<TOKEN>
-accuknox-aspm-scanner scan --skip-upload --keep-results sq-sast --command "-Dsonar.projectKey=<PROJECT_KEY> -Dsonar.host.url=<HOST_URL> -Dsonar.organization=<ORG_ID>"
+accuknox-aspm-scanner scan --skip-upload --keep-results sq-sast --command "-Dsonar.projectKey=<PROJECT_KEY> -Dsonar.host.url=<HOST_URL> -Dsonar.token=<TOKEN> -Dsonar.organization=<ORG_ID>"
 ```
 
 Fail the pipeline when Critical/Blocker issues (or High hotspots) are found:
 
 ```bash
-export SONAR_TOKEN=<TOKEN>
 accuknox-aspm-scanner scan --skip-upload --keep-results sq-sast \
-  --command "-Dsonar.projectKey=<PROJECT_KEY> -Dsonar.host.url=<HOST_URL> -Dsonar.organization=<ORG_ID>" \
+  --command "-Dsonar.projectKey=<PROJECT_KEY> -Dsonar.host.url=<HOST_URL> -Dsonar.token=<TOKEN> -Dsonar.organization=<ORG_ID>" \
   --severity "CRITICAL,BLOCKER,HIGH"
 ```
 
@@ -846,8 +840,7 @@ Container mode with AccuKnox upload:
 ACCUKNOX_ENDPOINT=cspm.accuknox.com \
 ACCUKNOX_LABEL=POC \
 ACCUKNOX_TOKEN=abcd1234 \
-SONAR_TOKEN=<TOKEN> \
-accuknox-aspm-scanner scan sq-sast --command "-Dsonar.projectKey=<PROJECT_KEY> -Dsonar.host.url=<HOST_URL> -Dsonar.organization=<ORG_ID>" --container-mode
+accuknox-aspm-scanner scan sq-sast --command "-Dsonar.projectKey=<PROJECT_KEY> -Dsonar.host.url=<HOST_URL> -Dsonar.token=<TOKEN> -Dsonar.organization=<ORG_ID>" --container-mode
 ```
 
 ## Preview features
@@ -1101,8 +1094,7 @@ SonarQube SAST against self-hosted SonarQube:
 
 ```bash
 export SCAN_IMAGE=registry.local/sonarsource/sonar-scanner-cli:11.4
-export SONAR_TOKEN=<TOKEN>
-accuknox-aspm-scanner scan --skip-upload --keep-results sq-sast --command "-Dsonar.projectKey=my-project -Dsonar.host.url=https://sonarqube.internal" --container-mode
+accuknox-aspm-scanner scan --skip-upload --keep-results sq-sast --command "-Dsonar.projectKey=my-project -Dsonar.host.url=https://sonarqube.internal -Dsonar.token=$SONAR_TOKEN" --container-mode
 ```
 
 ### On-prem notes
