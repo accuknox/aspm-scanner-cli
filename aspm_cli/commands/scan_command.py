@@ -6,6 +6,7 @@ from aspm_cli.commands.base_command import BaseCommand
 from aspm_cli.scanners import scanner_registry
 from aspm_cli.utils.logger import Logger
 from aspm_cli.utils.common import handle_failure, ALLOWED_SCAN_TYPES
+from aspm_cli.utils.endpoint_allowlist import check_endpoint_allowed
 from aspm_cli.utils.incremental import INCREMENTAL_SCANS, resolve_changed_files, should_skip
 from aspm_cli.utils.ingest_identity import collect_ingest_identity
 from aspm_cli.utils.preview import preview_help
@@ -89,6 +90,8 @@ class ScanCommand(BaseCommand):
             quality_gate = args.quality_gate or os.getenv("ACCUKNOX_QUALITY_GATE", "").lower() in ("1", "true", "yes")
 
             accuknox_config = build_accuknox_config(args)
+            if not skip_upload:
+                check_endpoint_allowed(accuknox_config["accuknox_endpoint"])
 
             args.changed_files = None
             if args.scantype.lower() in INCREMENTAL_SCANS:

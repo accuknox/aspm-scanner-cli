@@ -8,6 +8,7 @@ import json
 import logging
 from colorama import Fore
 
+from aspm_cli.utils.endpoint_allowlist import EndpointNotAllowed, check_endpoint_allowed, check_redirect
 from aspm_cli.utils.logger import Logger
 from aspm_cli.utils.spinner import Spinner
 
@@ -43,10 +44,14 @@ def _build_endpoint_url(endpoint, api_path):
     Build the full URL for API requests.
     If endpoint already includes protocol (http:// or https://), use it as-is.
     Otherwise, prepend https:// for production endpoints.
+    Raises EndpointNotAllowed for a host that ACCUKNOX_ALLOWED_ENDPOINTS does not list.
     """
     if endpoint.startswith(("http://", "https://")):
-        return f"{endpoint}{api_path}"
-    return f"https://{endpoint}{api_path}"
+        url = f"{endpoint}{api_path}"
+    else:
+        url = f"https://{endpoint}{api_path}"
+    check_endpoint_allowed(url)
+    return url
 
 # A host name, an IPv4 address or a bracketed IPv6 address (on-prem), with optional scheme and port.
 _ISSUER_HOST = re.compile(r"(https?://)?(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+)(:\d+)?")
@@ -108,6 +113,12 @@ def upload_results(file_path, endpoint, label, token, tenant_id, data_type, keep
         logger.warning(f"Result file not found: {file_path}. Skipping upload.")
         return upload_exit_code
 
+    try:
+        check_endpoint_allowed(endpoint)
+    except EndpointNotAllowed as exc:
+        logger.error(f"Scan results not uploaded: {exc}")
+        return upload_exit_code
+
     logger.info(f"Uploading scan results from {file_path} to {endpoint}...")
     headers = {
         "Authorization": f"Bearer {token}"
@@ -146,7 +157,8 @@ def upload_results(file_path, endpoint, label, token, tenant_id, data_type, keep
                 headers=headers,
                 params=params,
                 files={"file": file},
-                verify=tls_verify()
+                verify=tls_verify(),
+                hooks={"response": check_redirect},
             )
             response.raise_for_status()
 
@@ -155,6 +167,10 @@ def upload_results(file_path, endpoint, label, token, tenant_id, data_type, keep
         if logger.level == logging.DEBUG:
             logger.debug(f"Response: {response.json()}")
         upload_exit_code = 0
+
+    except EndpointNotAllowed as e:
+        spinner.stop()
+        logger.error(f"Scan results not uploaded: {e}")
 
     except requests.exceptions.Timeout:
         spinner.stop()

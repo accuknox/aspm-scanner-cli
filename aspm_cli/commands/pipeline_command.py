@@ -24,6 +24,7 @@ from aspm_cli.utils.quality_gate import (
     resolve_cli_id,
 )
 from aspm_cli.utils.common import endpoint_from_token
+from aspm_cli.utils.endpoint_allowlist import check_endpoint_allowed
 from aspm_cli.utils.scan_runner import (
     build_accuknox_config,
     discard_result,
@@ -87,6 +88,15 @@ AI_SCANS = {
     + (["--context-graph-config", a.context_graph_config] if a.context_graph_config else [])
     + (["--graph-no-joern"] if a.graph_no_joern else []),
 }
+
+
+def _gate_config(args, accuknox_config) -> dict:
+    """The upload settings with the gate token, and the same host choice as `gate`."""
+    gate_token = args.gate_token or os.getenv("ACCUKNOX_GATE_TOKEN")
+    gate_config = {**accuknox_config, "accuknox_gate_token": gate_token}
+    if not (args.endpoint or os.getenv("ACCUKNOX_ENDPOINT")):
+        gate_config["accuknox_endpoint"] = endpoint_from_token(gate_token, accuknox_config["accuknox_token"])
+    return gate_config
 
 
 class PipelineCommand(BaseCommand):
@@ -209,6 +219,11 @@ class PipelineCommand(BaseCommand):
             raise GateConfigError("--sq-sast-command is required for the sq-sast scan.")
 
         accuknox_config = build_accuknox_config(args)
+        gate_config = _gate_config(args, accuknox_config) if quality_gate else None
+        if not args.skip_upload:  # refuse a host that is not allowed before scanning, not at upload time
+            check_endpoint_allowed(accuknox_config["accuknox_endpoint"])
+        if gate_config:
+            check_endpoint_allowed(gate_config["accuknox_endpoint"])
         cli_id = resolve_cli_id(args.cli_id) if quality_gate else None
 
         changed = resolve_changed_files(args) if any(s in INCREMENTAL_SCANS for s in scans) else None
@@ -316,10 +331,6 @@ class PipelineCommand(BaseCommand):
 
         # Phase 3: the verdict.
         logger.info(f"Waiting up to {args.gate_timeout}s for the quality gate...")
-        gate_token = args.gate_token or os.getenv("ACCUKNOX_GATE_TOKEN")
-        gate_config = {**accuknox_config, "accuknox_gate_token": gate_token}
-        if not (args.endpoint or os.getenv("ACCUKNOX_ENDPOINT")):  # same host choice as `gate`
-            gate_config["accuknox_endpoint"] = endpoint_from_token(gate_token, accuknox_config["accuknox_token"])
         result = poll_gate(gate_config, cli_id, timeout=args.gate_timeout)
         gate_code = decide(result, softfail, args.gate_on_timeout)
         report(result, gate_code, softfail, cli_id=cli_id, json_file=args.gate_json_file or os.getenv("ACCUKNOX_GATE_JSON_FILE"))

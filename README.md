@@ -133,6 +133,7 @@ python -m aspm_cli.cli --help
 AccuKnox upload variables are optional when `--skip-upload` is used.
 
 - `ACCUKNOX_ENDPOINT`: Control plane URL for result upload. Optional when the token names it (see [Endpoint from the token](#endpoint-from-the-token))
+- `ACCUKNOX_ALLOWED_ENDPOINTS`: The only Control Panel hosts the CLI may send the token and results to, separated by commas. Unset: any host (see [Allowed endpoints](#allowed-endpoints))
 - `ACCUKNOX_LABEL`: Label used to associate uploaded results
 - `ACCUKNOX_TOKEN`: Bearer token for upload
 - `ACCUKNOX_CLI_ID`: CI/CD quality-gate run id (uuid) shared by every scanner and the `gate` step in one pipeline run. Falls back for `--cli-id`. See [CI/CD Quality Gate](#cicd-quality-gate).
@@ -251,7 +252,8 @@ If you do not use `--skip-upload`, you must provide:
 AccuKnox tokens carry the Control Panel host in their `iss` claim (for example `cspm.demo.accuknox.com`).
 When neither `--endpoint` nor `ACCUKNOX_ENDPOINT` is set, `scan`, `pipeline` and `gate` use that host, so on
 SaaS the token alone is enough. An explicit endpoint always wins. `gate` (and `pipeline --quality-gate`) reads
-the gate token first, then `ACCUKNOX_TOKEN`.
+the gate token first, then `ACCUKNOX_TOKEN`. The CLI reads this host without verifying the token; to limit the
+hosts it sends the token to, set [`ACCUKNOX_ALLOWED_ENDPOINTS`](#allowed-endpoints).
 
 Pass the endpoint explicitly when the token does not name a reachable host:
 
@@ -259,6 +261,28 @@ Pass the endpoint explicitly when the token does not name a reachable host:
   CLI ignores: set `ACCUKNOX_ENDPOINT` (e.g. `https://10.0.0.5`).
 - **Plain-HTTP servers.** A host without a scheme is reached over `https://`; use `--endpoint http://...`.
 - **Endpoints with a path.** Only a host (or IP), with optional scheme and port, is taken from the token.
+
+### Allowed endpoints
+
+Set `ACCUKNOX_ALLOWED_ENDPOINTS` to the Control Panel hosts that may receive the token and the scan results.
+Any other host is then refused, wherever the endpoint comes from: `--endpoint`, `ACCUKNOX_ENDPOINT` or the
+token. `scan`, `pipeline` and `gate` stop before scanning or polling, and send nothing. A redirect to a host
+that is not on the list is not followed. With `--skip-upload` nothing is sent, so no host is checked.
+
+```bash
+export ACCUKNOX_ALLOWED_ENDPOINTS="cspm.accuknox.com"
+```
+
+| Entry | Allows |
+| --- | --- |
+| `cspm.example.com` | That host, on any port |
+| `cspm.example.com:8443` | That host, on port 8443 only |
+| `*.example.com` | Any subdomain of `example.com`, but not `example.com` itself |
+| `10.0.0.5`, `[fd00::5]:8443` | An IP address, with or without a port |
+| `https://cspm.example.com` | That host over HTTPS only (`http://` works the same way) |
+
+If an entry is not one of these forms (a URL with a path, for example), every host is refused, so a typo
+cannot turn the check off.
 
 You can provide upload settings in either style:
 
