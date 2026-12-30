@@ -1,3 +1,13 @@
+aspm-scanner-cli (0.17.6-rc.1) unstable; urgency=medium
+
+  * Secrets passed as flags (--token, --gate-token, --github-token, --llm-api-key and the DAST --password
+    and --totp-secret) still work and now show a tip that names the environment variable to use instead
+  * A packaged build can limit the hosts that receive the token and results, including after a redirect;
+    the list is empty by default, so any host still works
+  * Align CLI, wheel, and package version metadata to 0.17.6-rc.1
+
+ -- AccuKnox <accuknox@accuknox.com>  Wed, 30 Dec 2026 19:00:00 +0530
+
 aspm-scanner-cli (0.17.5) unstable; urgency=medium
 
   * DAST scans with login: simple login, recorded login (.zst), MFA codes (TOTP) and API login, given
