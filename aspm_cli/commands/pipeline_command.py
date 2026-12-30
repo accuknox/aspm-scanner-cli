@@ -23,7 +23,7 @@ from aspm_cli.utils.quality_gate import (
     report,
     resolve_cli_id,
 )
-from aspm_cli.utils.common import endpoint_from_token
+from aspm_cli.utils.common import _build_endpoint_url, endpoint_from_token
 from aspm_cli.utils.scan_runner import (
     build_accuknox_config,
     discard_result,
@@ -209,6 +209,12 @@ class PipelineCommand(BaseCommand):
             raise GateConfigError("--sq-sast-command is required for the sq-sast scan.")
 
         accuknox_config = build_accuknox_config(args)
+        gate_token = args.gate_token or os.getenv("ACCUKNOX_GATE_TOKEN")
+        gate_config = {**accuknox_config, "accuknox_gate_token": gate_token}
+        if not (args.endpoint or os.getenv("ACCUKNOX_ENDPOINT")):  # same host choice as `gate`
+            gate_config["accuknox_endpoint"] = endpoint_from_token(gate_token, accuknox_config["accuknox_token"])
+        if quality_gate and gate_config["accuknox_endpoint"]:
+            _build_endpoint_url(gate_config["accuknox_endpoint"], "")  # refuses a host that is not allowed, as above
         cli_id = resolve_cli_id(args.cli_id) if quality_gate else None
 
         changed = resolve_changed_files(args) if any(s in INCREMENTAL_SCANS for s in scans) else None
@@ -316,10 +322,6 @@ class PipelineCommand(BaseCommand):
 
         # Phase 3: the verdict.
         logger.info(f"Waiting up to {args.gate_timeout}s for the quality gate...")
-        gate_token = args.gate_token or os.getenv("ACCUKNOX_GATE_TOKEN")
-        gate_config = {**accuknox_config, "accuknox_gate_token": gate_token}
-        if not (args.endpoint or os.getenv("ACCUKNOX_ENDPOINT")):  # same host choice as `gate`
-            gate_config["accuknox_endpoint"] = endpoint_from_token(gate_token, accuknox_config["accuknox_token"])
         result = poll_gate(gate_config, cli_id, timeout=args.gate_timeout)
         gate_code = decide(result, softfail, args.gate_on_timeout)
         report(result, gate_code, softfail, cli_id=cli_id, json_file=args.gate_json_file or os.getenv("ACCUKNOX_GATE_JSON_FILE"))

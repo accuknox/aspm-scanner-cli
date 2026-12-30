@@ -21,6 +21,7 @@ import requests
 from colorama import Fore
 
 from aspm_cli.utils.common import _build_endpoint_url, tls_verify
+from aspm_cli.utils.endpoint_allowlist import EndpointNotAllowed, check_redirect
 from aspm_cli.utils.ingest_identity import derive_repository
 from aspm_cli.utils.logger import Logger
 
@@ -127,7 +128,7 @@ def gate_upload_params(cli_id: str, scanners, identity: Mapping[str, str], repos
 class GateResult:
     """How polling ended. ``payload`` is the last response body from the backend ({} if none)."""
 
-    state: str  # resolved | timeout | unsupported | rejected
+    state: str  # resolved | timeout | unsupported | rejected | refused (a host that is not allowed)
     payload: dict = field(default_factory=dict)
     detail: str = ""
 
@@ -148,7 +149,10 @@ def poll_gate(
     final, and a 404 that persists is reported as an unsupported backend.
     """
     logger = Logger.get_logger()
-    url = _build_endpoint_url(config["accuknox_endpoint"], "/api/v1/cicd/scan-status/")
+    try:
+        url = _build_endpoint_url(config["accuknox_endpoint"], "/api/v1/cicd/scan-status/")
+    except EndpointNotAllowed as exc:
+        return GateResult("refused", detail=str(exc))
     # The poll API identifies a user, which the CLI's upload token does not, so it can take its own token.
     gate_token = config.get("accuknox_gate_token")
     headers = {"Authorization": f"Bearer {gate_token or config['accuknox_token']}"}
@@ -163,7 +167,10 @@ def poll_gate(
     last_pending = None
     while True:
         try:
-            response = http_get(url, headers=headers, params={"cli_id": cli_id}, timeout=(10, 30), verify=tls_verify())
+            response = http_get(url, headers=headers, params={"cli_id": cli_id}, timeout=(10, 30), verify=tls_verify(),
+                                hooks={"response": check_redirect})
+        except EndpointNotAllowed as exc:
+            return GateResult("refused", detail=str(exc))
         except requests.RequestException as exc:
             detail = f"{type(exc).__name__}: {exc}"
             logger.debug(f"Quality gate poll failed, retrying: {detail}")
@@ -282,6 +289,7 @@ def summary_lines(result: GateResult, exit_code: int, softfail: bool = False) ->
             + (f" (last error: {result.detail})" if result.detail else "."),
             "unsupported": result.detail,
             "rejected": f"The backend rejected the quality gate request ({result.detail}).",
+            "refused": result.detail,
         }[result.state]
         return [reason]
 
