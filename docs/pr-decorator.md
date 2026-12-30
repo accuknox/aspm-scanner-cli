@@ -61,15 +61,14 @@ accuknox-aspm-scanner decorate-pr \
 accuknox-aspm-scanner decorate-pr \
   --result-file results.jsonl --scan-type secret
 
-# With AI remediation via OpenRouter (SAST only; omit --llm-api-key entirely to skip this step)
+# With AI remediation via OpenRouter (SAST only): the key is read from OPENROUTER_API_KEY;
+# leave it and LLM_API_KEY unset to skip this step
 accuknox-aspm-scanner decorate-pr \
-  --result-file results.json --scan-type sast \
-  --llm-api-key "$OPENROUTER_API_KEY"
+  --result-file results.json --scan-type sast
 
 # With AI remediation via a non-OpenRouter provider - base-url/model required, not optional
-accuknox-aspm-scanner decorate-pr \
+LLM_API_KEY="$OPENAI_API_KEY" accuknox-aspm-scanner decorate-pr \
   --result-file results.json --scan-type sast \
-  --llm-api-key "$OPENAI_API_KEY" \
   --llm-base-url "https://api.openai.com/v1/chat/completions" \
   --llm-model "gpt-4o-mini"
 

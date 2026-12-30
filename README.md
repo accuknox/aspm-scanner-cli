@@ -274,7 +274,8 @@ accuknox-aspm-scanner scan iac --command "-d ." --container-mode
 Using flags before the scan name:
 
 ```bash
-accuknox-aspm-scanner scan --endpoint cspm.accuknox.com --label POC --token abcd1234 iac --command "-d ." --container-mode
+export ACCUKNOX_TOKEN=abcd1234
+accuknox-aspm-scanner scan --endpoint cspm.accuknox.com --label POC iac --command "-d ." --container-mode
 ```
 
 ## Scan Reference
@@ -742,11 +743,10 @@ ACCUKNOX_ENDPOINT=cspm.accuknox.com ACCUKNOX_LABEL=POC ACCUKNOX_TOKEN=abcd1234 a
 Authenticated scan:
 
 ```bash
-accuknox-aspm-scanner scan dast \
+DAST_PASSWORD='...' accuknox-aspm-scanner scan dast \
   --scan-type baseline --target https://example.com --options "-m 5" \
   --login-url "https://example.com/login" \
   --username "user@example.com" \
-  --password "..." \
   --login-fallback-url "https://example.com/account" \
   --logged-in-regex "user@example\.com" --logged-out-regex "Sign In"
 ```
@@ -754,10 +754,9 @@ accuknox-aspm-scanner scan dast \
 Authenticated API scan:
 
 ```bash
-accuknox-aspm-scanner scan dast \
+DAST_PASSWORD='...' accuknox-aspm-scanner scan dast \
   --scan-type api --target https://api.example.com --api-spec openapi.json \
-  --username "user@example.com" \
-  --password "..."
+  --username "user@example.com"
 ```
 
 ### SonarQube SAST Scan

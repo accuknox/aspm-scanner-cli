@@ -15,21 +15,21 @@ target.** Only run them against systems you are allowed to test.
 accuknox-aspm-scanner scan dast --scan-type baseline --target https://example.com
 
 # Web app with a simple login
-accuknox-aspm-scanner scan dast --scan-type standard --target https://example.com \
-  --login-url https://example.com/login --username user@example.com --password 'your-password' \
+DAST_PASSWORD='your-password' accuknox-aspm-scanner scan dast --scan-type standard --target https://example.com \
+  --login-url https://example.com/login --username user@example.com \
   --logged-in-regex "Welcome" --logged-out-regex "Sign In" --login-fallback-url https://example.com/dashboard
 
 # Web app with MFA: a recorded login plus the secret key of the authenticator app
-accuknox-aspm-scanner scan dast --scan-type standard --target https://example.com \
-  --zst-script ./login.zst --totp-secret BASE32SECRET
+DAST_TOTP_SECRET=BASE32SECRET accuknox-aspm-scanner scan dast --scan-type standard --target https://example.com \
+  --zst-script ./login.zst
 
 # API with login (10 min of attacks; use standard, extended or comprehensive for more)
-accuknox-aspm-scanner scan dast --scan-type api --target https://api.example.com --api-spec openapi.json \
-  --username user@example.com --password 'your-password'
+DAST_PASSWORD='your-password' accuknox-aspm-scanner scan dast --scan-type api --target https://api.example.com \
+  --api-spec openapi.json --username user@example.com
 
 # API with a ready-made token or API key
-accuknox-aspm-scanner scan dast --scan-type api --target https://api.example.com --api-spec openapi.json \
-  --password 'token'
+DAST_PASSWORD='token' accuknox-aspm-scanner scan dast --scan-type api --target https://api.example.com \
+  --api-spec openapi.json
 ```
 
 Credentials can be flags or exports. A flag wins over its variable; exports are safer, because flags
@@ -105,9 +105,9 @@ the scanner's own quick script as in earlier versions (1 minute crawl unless `-m
 ## 2. API scan (`--api-spec`)
 
 ```bash
-accuknox-aspm-scanner scan dast \
+DAST_PASSWORD='...' accuknox-aspm-scanner scan dast \
   --scan-type api --target https://api.example.com --api-spec openapi.json \
-  --username "user@example.com" --password "..."
+  --username "user@example.com"
 ```
 
 - `--target`: base URL of the API. `--api-spec`: OpenAPI/Swagger definition, a file or a URL.
@@ -191,12 +191,11 @@ For a local Juice Shop container
 (`docker run -p 3000:3000 bkimminich/juice-shop`) and a registered test user:
 
 ```bash
-accuknox-aspm-scanner scan dast \
+DAST_PASSWORD='Test1234!' accuknox-aspm-scanner scan dast \
   --scan-type baseline --target http://host.docker.internal:3000 --options "-m 5" \
   --severity-threshold HIGH \
   --login-url "http://host.docker.internal:3000/#/login" \
   --username "tester@example.com" \
-  --password "Test1234!" \
   --login-fallback-url "http://host.docker.internal:3000/rest/user/whoami" \
   --logged-in-regex "tester@example\.com" --logged-out-regex '"user":\{\}'
 ```
