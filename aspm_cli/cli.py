@@ -48,8 +48,8 @@ def main():
     for dest, (option, env_var) in SECRET_OPTIONS.items():
         if getattr(args, dest, None):
             Logger.get_logger().warning(
-                f"{option} puts a secret on the command line, where other programs on this machine can read it "
-                f"and shell history and CI logs can keep it. Set the {env_var} environment variable instead."
+                f"Tip: set the {env_var} environment variable instead of using {option}. Passing secrets on the "
+                f"command line is not best practice, as they can show up in shell history and CI logs."
             )
 
     if hasattr(args, 'func'):
