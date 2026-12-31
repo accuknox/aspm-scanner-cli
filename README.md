@@ -224,7 +224,7 @@ Important:
 - `--command` is required for every scan type
 - Use `--skip-upload` if you do not want to upload results
 - Use `--keep-results` if you want to keep the generated artifact files
-- After a successful upload, the CLI prints a `View the findings` link to the findings page, filtered to that scan type and the scan's time window. The web address is built from the endpoint, with `cspm.` changed to `app.`. The `pipeline` command and artifact/target scans do not print the link yet
+- After a successful upload, the CLI prints a `View the findings` link to the findings page, filtered to that scan type and the scan's time window. The web address is built from the endpoint, with `cspm.` changed to `app.`. Artifact scans print it too. The `pipeline` command and mobile scans do not print the link yet
 - Some output/report flags passed inside `--command` are normalized by the CLI so it can collect results consistently
 
 Common flags used before the scan name:

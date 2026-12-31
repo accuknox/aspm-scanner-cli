@@ -4,6 +4,8 @@ The link filters the findings page by the scan's display type and the time windo
 display names follow the scan type, not the upload code: ``TR`` is both the SCA and the container
 upload, so the upload code cannot tell them apart.
 """
+from __future__ import annotations
+
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlencode, urlsplit, urlunsplit
 
