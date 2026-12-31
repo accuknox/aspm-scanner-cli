@@ -1,11 +1,14 @@
 import os
 import sys
+from datetime import datetime, timezone
+from colorama import Fore
 from pydantic import ValidationError
 
 from aspm_cli.commands.base_command import BaseCommand
 from aspm_cli.scanners import scanner_registry
 from aspm_cli.utils.logger import Logger
 from aspm_cli.utils.common import handle_failure, ALLOWED_SCAN_TYPES
+from aspm_cli.utils.findings_link import command_scan_asset, findings_url_for_run
 from aspm_cli.utils.incremental import INCREMENTAL_SCANS, resolve_changed_files, should_skip
 from aspm_cli.utils.ingest_identity import collect_ingest_identity
 from aspm_cli.utils.preview import preview_help
@@ -130,15 +133,18 @@ class ScanCommand(BaseCommand):
                 declared = normalize_scanners(args.gate_scanners or os.getenv("ACCUKNOX_GATE_SCANNERS") or "")
                 cli_id = resolve_cli_id(args.cli_id)
 
+            scan_started = datetime.now(timezone.utc)
             run = run_scan(args, accuknox_config, softfail, skip_upload)
 
             # Upload results and handle failure
             outcome = UploadOutcome()
+            asset = None
             if run.result_file and os.path.exists(run.result_file):
                 if skip_upload:
                     discard_result(run, keep_results)
                 else:
                     extra_params = collect_ingest_identity()
+                    asset = command_scan_asset(run.scantype, extra_params.get("repo_url"), extra_params.get("branch"))
                     if quality_gate:
                         if run.data_type not in declared:
                             declared.append(run.data_type)
@@ -163,6 +169,11 @@ class ScanCommand(BaseCommand):
                     "Remove it from --gate-scanners, or use `pipeline`, which declares only the scans that ran."
                 )
             upload_exit_code = outcome.exit_code
+            if outcome.uploaded:
+                link = findings_url_for_run(run.scantype, accuknox_config.get("accuknox_endpoint"), scan_started,
+                                            asset_name=asset)
+                if link:
+                    Logger.log_with_color('INFO', f"View the findings: {link}", Fore.CYAN)
             Logger.get_logger().debug(
                 f"Scan exit_code={run.exit_code}, upload_exit_code={upload_exit_code}, softfail={softfail}, skip_upload={skip_upload}, keep_results={keep_results}"
             )
