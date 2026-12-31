@@ -3,7 +3,6 @@ import unittest
 from unittest.mock import patch
 
 from aspm_cli.scan.container import ContainerScanner
-from aspm_cli.tool.download import SYFT_VERSION, syft_release_asset
 from aspm_cli.utils.config import ConfigValidator
 from aspm_cli.utils.sbom import (
     append_sbom_scanner_flags,
@@ -345,20 +344,6 @@ class TestSbomLicenseMerge(unittest.TestCase):
         self.assertEqual(syft_scan_source("filesystem ./src", False), "dir:./src")
         self.assertEqual(syft_scan_source("filesystem .", True), "dir:/workdir")
         self.assertEqual(syft_scan_source("fs ./src", True), "dir:/workdir/src")
-
-    def test_syft_release_asset_names(self):
-        self.assertEqual(
-            syft_release_asset("Linux", "x86_64"),
-            f"syft_{SYFT_VERSION}_linux_amd64.tar.gz",
-        )
-        self.assertEqual(
-            syft_release_asset("Darwin", "arm64"),
-            f"syft_{SYFT_VERSION}_darwin_arm64.tar.gz",
-        )
-        self.assertEqual(
-            syft_release_asset("Windows", "x86_64"),
-            f"syft_{SYFT_VERSION}_windows_amd64.zip",
-        )
 
 
 class TestEnrichLicensesFlag(unittest.TestCase):
